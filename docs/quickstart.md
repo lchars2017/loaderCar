@@ -127,32 +127,36 @@ system.init(millis());
 
 `RobotSystem` 的构造函数负责“接线”：
 
-- `DriveBase` 拿到左右电机和 `TimeOdometry`；
+- `DriveBase` 拿到左右电机和 `TimeOdometry`（初始里程计）；
+- 两个 `RangeProbe` 各包一路超声波，`StereoRange` 把它们配对；
+- `AttitudeEstimator` 拿到 IMU，没装时换成读取总是失败的 `NullImu`；
+- `HeadingFusionOdometry` 拿到姿态估计；左右编码器都非空时以 `EncoderOdometry` 为轮速来源，否则用按指令速度积分的 `TimeOdometry`；
+- 装了 IMU 时 `DriveBase` 用航向融合里程计推算位姿，没装时直接用轮式里程计；
 - `BucketController` 拿到 4 个舵机指针；
-- `RobotApi` 拿到移动、底盘、测距、感知、工作臂；
+- `RobotApi` 拿到移动、底盘、双路测距、地标检测、位姿估计、对位、姿态和工作臂；
 - `SerialConsole` 拿到串口和 `RobotApi`；
-- 左右编码器都非空时，把底盘里程计切换成 `EncoderOdometry`，否则用按指令速度积分的 `TimeOdometry`；
 - 没有调试串口时使用空实现的 `NullSerialPort`。
 
 `RobotSystem::init()` 的顺序：
 
 1. `cfg::load()`，EEPROM 内容无效则 `cfg::defaults()`；
-2. `base_.begin()`、`bucket_.begin()`、`probe_.begin()`：电机输出 0、舵机立即回行驶姿态、超声波引脚初始化；
-3. 两个里程计和 `PoseEstimator` 清零；
+2. `base_.begin()`、`bucket_.begin()`、`stereo_.begin()`、`attitude_.begin()`：电机输出 0、舵机立即回行驶姿态、超声波引脚初始化、姿态传感器初始化；
+3. 两个里程计、`PoseEstimator` 和 `HeadingFusionOdometry` 清零；
 4. `applyConfig()`：把轮距、最大速度、加减速度、电机死区/增益、编码器每计数距离写入各模块；
 5. 配置 LED 和启动信号引脚；
-6. `api_.begin()`、`serial_->begin(115200)`、`console_.begin()`；
-7. 向 `osa` 登记 6 个周期任务；
-8. 打开 2 s 看门狗（`WATCHDOG_ENABLE` 为 1 时）。
+6. `api_.begin()`、`serial_->begin(DEBUG_BAUD)`、`console_.begin()`；
+7. 装了 IMU 时校准陀螺仪零偏：`attitude_.calibrate()` 连读几十个样本，约 100 ms。**上电时小车必须静止**，否则零偏会被算错；
+8. 向 `osa` 登记 6 个周期任务；
+9. 打开 2 s 看门狗（`WATCHDOG_ENABLE` 为 1 时）。
 
 登记的任务：
 
 | 任务 | 周期 | 预算 | 内容 |
 |---|---|---|---|
 | `taskSafety` | 10 ms | 100 µs | 故障判断、防撞、手动超时、喂狗、状态灯 |
-| `taskMotion` | 20 ms | 500 µs | 重新应用配置，推进 `Mobility` → `DriveBase` → 电机和里程计 |
+| `taskMotion` | 20 ms | 1500 µs | 重新应用配置，推进 `Mobility` → `DriveBase` → 电机和里程计；航向融合在这里读一次 MPU6050，所以预算最大 |
 | `taskBucket` | 20 ms | 300 µs | 工作臂插补并写舵机 |
-| `taskRange` | 60 ms | 200 µs | 触发超声波、取样本、中值/低通滤波 |
+| `taskRange` | 60 ms | 200 µs | 每次只推进一路超声波，左右交替；取样本、中值/低通滤波 |
 | `taskMission` | 20 ms | 500 µs | 地标检测、任务状态机、事件和超时 |
 | `taskConsole` | 10 ms | 500 µs | 串口命令解析和遥测 |
 
@@ -202,20 +206,25 @@ RobotApi::command()
 ### 4.2 控制与感知
 
 ```text
-Mobility（梯形速度、直线/转向/弧线/开环、超时）
+Mobility（梯形速度、直线/转向/弧线、开环、超时）
   └─ DriveBase（v/ω → 左右轮速 → 死区+增益 → 电机输出；更新里程计）
-       ├─ TimeOdometry：按指令轮速和实际 dt 积分
-       └─ EncoderOdometry：按编码器计数增量推算位姿
+       └─ HeadingFusionOdometry（装了 IMU 时）
+            ├─ EncoderOdometry：按编码器计数增量推算位姿
+            └─ AttitudeEstimator：陀螺仪航向，用编码器差速修正漂移
+         没装 IMU 时直接接 EncoderOdometry；没有编码器时接 TimeOdometry
 ```
 
 | 模块 | 关键行为 |
 |---|---|
 | `DriveBase` | 差速运动学：左轮 = v − ωB/2，右轮 = v + ωB/2；加速度/减速度限制；电机死区补偿和增益标定 |
 | `Mobility` | 梯形速度曲线，开始减速位置由 `剩余距离 = v²/(2a)` 决定；指令超时 |
-| `RangeProbe` | 按周期触发；60 ms 无回波记为 `NoEcho`；5 点中值滤波得到 `raw()`，再一阶低通得到 `filtered()` |
+| `RangeProbe` | 单路：按周期触发；60 ms 无回波记为 `NoEcho`；5 点中值滤波得到 `raw()`，再一阶低通得到 `filtered()` |
+| `StereoRange` | 两路交替触发，每次只推进一路；两路都有效且看同一参考面时输出平均距离和相对角 `θ = atan2(dR − dL, b)` |
 | `LandmarkDetector` | `ReachWall`（带滞回）、`JumpNear/JumpFar`、`Stuck`（有前进指令但距离不再减小） |
 | `PoseEstimator` | 以里程计为基础，加一维“沿车头方向”的距离修正 |
-| `ApproachController` | P 控制，速度限幅，距离进入死区就停车 |
+| `ApproachController` | 距离通道的 P 控制，速度限幅，进入死区就停车；被 `StereoAlignController` 复用 |
+| `StereoAlignController` | 距离通道出车速，相对角通道出角速度；相对角无效时只做距离对位 |
+| `AttitudeEstimator` | 陀螺仪积分航向并减零偏，用编码器差速修正漂移；IMU 失效降级为编码器航向；加速度计只求俯仰/横滚 |
 | `BucketController` | 四关节角度 → 限位 → 脉宽；同步插补；启动延时错峰；无角度反馈，“到位”即插补时间结束 |
 
 ### 4.3 任务状态机
@@ -224,16 +233,18 @@ Mobility（梯形速度、直线/转向/弧线/开环、超时）
 
 ```text
 INIT → SELF_CHECK → STANDBY → GO_TO_B → ALIGN_B → SCOOP
-     → GO_TO_C → ALIGN_C → DUMP → FINISHED
+     → GO_TO_C → ALIGN_C → DUMP ─┬─→ GO_TO_B（还有批次且剩余时间够）
+                                  └─→ RETURN → FINISHED
 任何运行状态超时/故障 ──────────────→ FAULT（只有 ResetFault 能退出）
 ```
 
-- `SELF_CHECK` 等到一条新的有效距离样本才进入 `STANDBY`；
+- `SELF_CHECK` 要等到两路超声波各来一个新的有效样本、并且 IMU 正常，才进入 `STANDBY`；不满足就由超时进入 `FAULT`；
 - `STANDBY` 停车并把工作臂转到行驶姿态，等 `StartMission` 或启动信号；
-- `GO_TO_B/C` 用 `TrajectoryRunner` 走轨迹段表，段类型有直线、原地转向、弧线、`ToRange`（测距到目标值结束）；
-- `ALIGN_B/C` 用距离对位停到目标距离，停稳 3 个周期后才继续；
+- `GO_TO_B/C` 用 `TrajectoryRunner` 走轨迹段表：第一批用 Start Zone → Dump Zone 的表，之后各批从 Hopper 回 Dump Zone；`RETURN` 用回终点区的表。段类型有直线、原地转向、弧线、`ToRange`（测距到目标值结束）；
+- `ALIGN_B/C` 用平均距离和相对角一起对位；`ALIGN_C` 要求车头与参考面垂直，相对角也进死区才算完成，停稳 3 个周期后才继续；
 - `SCOOP/DUMP` 用 `Sequencer` 逐步执行动作序列，每一步有超时，`Drive` 步可以“顶住障碍”提前结束；
-- `FINISHED` 停车并让工作臂回行驶姿态。
+- `DUMP` 完成后，如果批次没跑完、并且“已用时间 + 一批的估计时间”没有超过任务预算，就回到 `GO_TO_B` 再铲一批，否则进入 `RETURN`；
+- `RETURN → FINISHED` 走回终点区，停车并让工作臂回行驶姿态，状态灯转为常亮。
 
 ### 4.4 配置系统
 
