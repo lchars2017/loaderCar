@@ -110,7 +110,7 @@ main():
 
 [src/main.cpp](../src/main.cpp) 做四件事：
 
-1. **全局设备对象**：`L298nMotor` × 2、`ServoPwm` × 4、`HcSr04Range`、`WheelEncoder` × 2、`HardwareSerialPort`。它们在 `main()` 之前完成构造（或被编译器折叠成 `.data` 的静态初值），构造函数只保存引脚号，不操作硬件。
+1. **全局设备对象**：`L298nMotor` × 2、`ServoPwm` × 4、`HcSr04Range` × 2（左前、右前）、`Mpu6050`、`WheelEncoder` × 2、`HardwareSerialPort`。它们在 `main()` 之前完成构造（或被编译器折叠成 `.data` 的静态初值），构造函数只保存引脚号，不操作硬件。
 2. 用这些对象拼出 `HalDevices` 聚合体。
 3. `static RobotSystem system(devices);`：`RobotSystem` 对象很大，放在函数内静态区，第一次进入 `setup()` 时构造。
 4. 先打开编码器中断，再初始化整车：
@@ -457,11 +457,12 @@ __bss_end           0x800EC8
 
 ## 7. 上板前检查与已知限制
 
-1. **PCINT 引脚**：当前 `config_table.h` 的默认接法是 Echo = A1、编码器 A2～A5。Arduino Mega variant 的 `digitalPinToPCMSK()` 只覆盖 D10～D13、D50～D53、A8～A15；A1、A2～A5 拿不到 PCMSK/PCICR 指针，回波中断和编码器计数不会真正启用。上板前按 [software.md](software.md) 的 H-07 改到 A8～A15 或 D50～D53，或把编码器 A 相接 D2/D3/D18/D19 用外部中断。
-2. **代码与硬件文档的差异**：[hardware.md](hardware.md) 当前描述的是 2 路超声波 + MPU6050；本固件的 `HalDevices` 只有 1 路 `RangeSensor`，也没有 IMU 驱动。上板前需要对齐文档和代码。
-3. **配置默认值多为占位值**：轮距、电机死区/增益、舵机限位、预设姿态、目标距离等标有“标定”或“待硬件确认”的参数，需要实测后通过串口 `set` / `save` 写入 EEPROM。
-4. **看门狗**：`WATCHDOG_ENABLE = 1`。旧版 Mega 2560 的引导程序如果复位后不关闭看门狗，会造成反复重启；确认板子支持看门狗复位（例如 Optiboot）后再启用。
-5. **任务状态机的差距**：当前没有 `RETURN` 状态，`DUMP` 之后直接 `FINISHED`；也只执行一次 `SCOOP → DUMP`，没有 6 块岩石的多批次循环。[software.md](software.md) 的差距表已列出这些待做项。
+1. **Echo 和编码器必须接在有中断功能的引脚上**：当前接法是超声波 Echo = A8 / A9，编码器 A 相、B 相接 A10～A13，Trig = A0 / A1。Trig 是输出脚，不需要中断，接在 A0/A1 没有问题；但 Echo 和编码器不能改到 D26～D37 或 A0～A7，这些脚没有中断功能，`digitalPinToPCMSK()` 拿不到 PCMSK/PCICR 指针，回波和计数都不会工作。可选的中断脚：引脚变化中断 D10～D13、D50～D53、D14、D15、A8～A15；外部中断 D2、D3、D18、D19（D20、D21 已给 MPU6050）。
+2. **配置默认值多为占位值**：轮距、电机死区/增益、舵机限位、预设姿态、目标距离等标有“标定”或“待硬件确认”的参数，需要实测后通过串口 `set` / `save` 写入 EEPROM。[config/robot_params.h](../config/robot_params.h) 中标「待实测」的机构尺寸同理，改完要重新编译。
+3. **看门狗**：`WATCHDOG_ENABLE = 1`。旧版 Mega 2560 的引导程序如果复位后不关闭看门狗，会造成反复重启；确认板子支持看门狗复位（例如 Optiboot）后再启用，否则先改为 0。
+4. **启动信号和电池检测默认关闭**：`PIN_START_SIGNAL` 和 `PIN_BATTERY_SENSE` 都是 -1，表示没有对应硬件，目前只能用串口的 `start` 命令启动任务，也没有低电压保护。接上实物后改这两个宏并重新编译。
+5. **上电自检需要两路超声波和 IMU 同时正常**：`SELF_CHECK` 要等到两路超声波各来一个新的有效样本、并且 `imu_healthy` 为真才进入 `STANDBY`，否则超时进 `FAULT`。台面上调试时注意传感器的朝向和距离。
+6. **工作臂没有角度反馈**：舵机不带位置回读，「到位」的判据是插补时间结束，实际角度取决于舵机负载和脉宽标定。限位和预设姿态是纯开环的，卡住或堵转不会被检测到，标定时要留余量。
 
 ## 8. 建议阅读顺序
 
