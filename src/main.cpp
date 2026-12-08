@@ -1,0 +1,63 @@
+/**
+ * @file src/main.cpp
+ * @brief 程序入口：创建具体的设备驱动，装配整车，然后进入调度循环。
+ * @details
+ * 这个文件是唯一知道具体硬件驱动的地方。引脚都在 config/config_table.h 中定义。
+ */
+#include <Arduino.h>
+
+#include "app/robot_system.h"
+#include "config/config_table.h"
+#include "hal/dev/dev_drivers.h"
+#include "osa/osa.h"
+
+// ---- 设备 ----
+static L298nMotor left_motor(PIN_MOTOR_L_EN, PIN_MOTOR_L_IN1, PIN_MOTOR_L_IN2, MOTOR_L_INVERT != 0);
+static L298nMotor right_motor(PIN_MOTOR_R_EN, PIN_MOTOR_R_IN1, PIN_MOTOR_R_IN2, MOTOR_R_INVERT != 0);
+
+// 舵机按关节编号排列：大臂、小臂、铲斗上下、铲斗旋转
+static ServoPwm servo_boom(PIN_SERVO_BOOM, SERVO_PULSE_MIN_US_0, SERVO_PULSE_MAX_US_0);
+static ServoPwm servo_arm(PIN_SERVO_ARM, SERVO_PULSE_MIN_US_1, SERVO_PULSE_MAX_US_1);
+static ServoPwm servo_bucket(PIN_SERVO_BUCKET, SERVO_PULSE_MIN_US_2, SERVO_PULSE_MAX_US_2);
+static ServoPwm servo_rotate(PIN_SERVO_ROTATE, SERVO_PULSE_MIN_US_3, SERVO_PULSE_MAX_US_3);
+static hal::PwmServo* const kServos[4] = {&servo_boom, &servo_arm, &servo_bucket, &servo_rotate};
+
+static HcSr04Range range_sensor(PIN_RANGE_TRIG, PIN_RANGE_ECHO);      // 超声波 #1（左前）
+static HcSr04Range range_sensor2(PIN_RANGE2_TRIG, PIN_RANGE2_ECHO);  // 超声波 #2（右前）
+
+// MPU6050 姿态传感器，I2C 接 D20（SDA）、D21（SCL）
+static Mpu6050 imu_sensor(IMU_I2C_ADDR);
+
+// 行走电机的编码器。没有接编码器时，把下面两个指针换成 0，里程计改用按指令速度推算。
+static WheelEncoder left_encoder(PIN_ENC_LF_A, PIN_ENC_LF_B, ENC_LF_INVERT != 0);
+static WheelEncoder right_encoder(PIN_ENC_RF_A, PIN_ENC_RF_B, ENC_RF_INVERT != 0);
+
+// 调试串口使用 D0、D1（USB 串口），不能另作他用
+static HardwareSerialPort debug_port(Serial);
+
+
+/**
+ * @brief Arduino 上电入口：装配整车并初始化。
+ * @note 由 Arduino 框架调用一次。
+ */
+void setup() {
+  HalDevices devices = {left_motor, right_motor, kServos, range_sensor, range_sensor2, &imu_sensor,
+                        &left_encoder, &right_encoder, &debug_port};
+
+  // RobotSystem 的对象很大，必须静态分配
+  static RobotSystem system(devices);
+
+  // 编码器的引脚变化中断要在上电初始化之前打开，这样第一个计数就不会丢失
+  left_encoder.begin();
+  right_encoder.begin();
+  system.init(millis());
+}
+
+/**
+ * @brief Arduino 主循环：执行到期的周期任务。
+ * @note 每个任务都必须及时返回。
+ */
+void loop() {
+  // 调度循环：到期就执行对应的任务。每个任务都必须及时返回。
+  osa::taskRunOnce();
+}

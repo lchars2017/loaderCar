@@ -1,0 +1,11 @@
+# PlatformIO 的生成文件和缓存
+.pio/
+
+# PC 端单元测试的编译结果
+build/
+
+# 遥测记录
+*.csv
+*.png
+
+__pycache__/
