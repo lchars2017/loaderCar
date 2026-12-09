@@ -196,6 +196,30 @@ void pinWrite(uint8_t pin, bool level);
  */
 bool pinRead(uint8_t pin);
 
+/** @brief 复位原因。 */
+enum ResetReason : uint8_t {
+  ResetUnknown = 0, ///< 无法判断
+  ResetPowerOn,     ///< 上电复位
+  ResetExternal,    ///< 外部复位引脚
+  ResetBrownOut,    ///< 供电电压过低
+  ResetWatchdog,    ///< 看门狗复位
+  ResetSoftware,    ///< 软件复位
+};
+
+/**
+ * @brief 读取空闲 RAM 的大小。
+ * @return 堆和栈之间的空闲字节数，单位字节。
+ * @note 用于调试内存余量；返回值受调用时刻的栈深度影响。
+ */
+uint16_t freeRam();
+
+/**
+ * @brief 读取本次启动的复位原因。
+ * @return 复位原因。
+ * @note 上电后第一次调用读取并清除硬件寄存器，之后返回缓存的原因。
+ */
+ResetReason resetReason();
+
 /**
  * @brief 启用硬件看门狗。
  * @param[in] ms 期望的超时时间，单位 ms；实现取不小于该值的最小一档。
@@ -222,6 +246,35 @@ bool nvramLoad(void* data, uint16_t len);
  * @return 成功时返回 true。
  */
 bool nvramSave(const void* data, uint16_t len);
+
+/**
+ * @brief 从掉电保存区的指定地址读取一段数据。
+ * @param[out] data 读出数据的缓冲区。
+ * @param[in] len 数据长度，单位字节，不超过 1018。
+ * @param[in] addr 数据的起始地址。
+ * @return 校验失败（数据损坏或从未保存过）时返回 false，data 的内容不确定。
+ */
+bool nvramLoadAt(void* data, uint16_t len, uint16_t addr);
+
+/**
+ * @brief 向掉电保存区的指定地址写入一段数据。
+ * @param[in] data 数据缓冲区。
+ * @param[in] len 数据长度，单位字节，不超过 1018。
+ * @param[in] addr 数据的起始地址。
+ * @return 成功时返回 true。
+ */
+bool nvramSaveAt(const void* data, uint16_t len, uint16_t addr);
+
+/**
+ * @brief 从掉电保存区的指定地址读取长度不超过 max_len 的数据。
+ * @param[out] data 目标缓冲区，长度至少为 max_len。
+ * @param[in] max_len 目标缓冲区的容量，单位字节，不超过 1018。
+ * @param[out] stored_len 存储区中记录的实际数据长度，单位字节。
+ * @param[in] addr 数据的起始地址。
+ * @return 校验失败时返回 false。
+ * @note 存储的数据比 max_len 长时只复制前 max_len 字节，stored_len 仍返回真实长度。
+ */
+bool nvramLoadAtMost(void* data, uint16_t max_len, uint16_t& stored_len, uint16_t addr);
 
 /**
  * @brief 从 Flash 读取一个字节。

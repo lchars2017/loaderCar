@@ -116,4 +116,10 @@ bool load();
  */
 bool save();
 
+/**
+ * @brief 判断是否有修改还没有保存。
+ * @return 有未保存修改时返回 true。
+ */
+bool dirty();
+
 }  // namespace cfg

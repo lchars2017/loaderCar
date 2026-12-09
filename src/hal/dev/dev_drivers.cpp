@@ -73,6 +73,9 @@ void ServoPwm::begin(uint16_t home_us) {
 
 void ServoPwm::writeUs(uint16_t pulse_us) {
   if (!attached_) return;
+  // 【临时调试】打印最终写 PWM 时刻，对比命令发送处时间戳以定位调度延迟
+  Serial.print(F("DBG.pwm_us="));
+  Serial.println(micros());
   servo_.writeMicroseconds(pulse_us);
 }
 

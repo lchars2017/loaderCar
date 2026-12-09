@@ -74,6 +74,8 @@ bool RangeProbe::isHealthy(uint32_t now_ms) const {
 
 void RangeProbe::process(const hal::RangeSample& s) {
   ++sample_count_;
+  last_sample_ = s;
+  has_sample_ = true;
   // 回波结束的时刻：触发时刻加上回波往返的时间
   uint32_t sample_ms = last_trigger_ms_ + s.echo_us / 1000UL;
   latest_mm_ = echoToMm(s.echo_us);

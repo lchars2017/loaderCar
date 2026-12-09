@@ -69,10 +69,26 @@ class AttitudeEstimator {
    */
   void setHeading(float heading_rad) { attitude_.heading_rad = heading_rad; }
 
+  /** @brief 最近一次成功读取的原始样本，供标定会话使用。 */
+  hal::ImuSample lastRawSample() const { return last_sample_; }
+
+  /** @brief 是否已经成功读取过样本。 */
+  bool hasSample() const { return has_sample_; }
+
  private:
+  /**
+   * @brief 取出去掉零偏并乘上比例后的航向角速度。
+   * @param[in] s 原始样本。
+   * @return 航向角速度，mrad/s。
+   * @note 标定块中的 ImuGyro 有效时优先使用标定值，否则使用上电校准时写入的零偏。
+   */
+  int16_t correctedRate(const hal::ImuSample& s) const;
+
   hal::Imu& imu_;               ///< 姿态传感器
   Attitude attitude_ = {0.0f, 0, 0, 0, false, false};  ///< 当前的姿态
   int16_t bias_mrad_s_ = 0;     ///< 陀螺仪 z 轴的零偏，mrad/s
+  hal::ImuSample last_sample_ = {}; ///< 最近一次成功读取的原始样本
+  bool has_sample_ = false;     ///< 是否已经成功读取过样本
   float accel_x_mg_ = 0.0f;     ///< 低通滤波后的 x 轴加速度，mg
   float accel_y_mg_ = 0.0f;     ///< 低通滤波后的 y 轴加速度，mg
   float accel_z_mg_ = 1000.0f;  ///< 低通滤波后的 z 轴加速度，mg

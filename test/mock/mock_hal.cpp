@@ -11,9 +11,17 @@
 namespace mock {
 
 namespace {
+
+const uint8_t kPinCount = 70;
+
 uint32_t g_now_us = 0;
-uint8_t g_eeprom[1024];
-}
+uint8_t g_eeprom[mock::kEepromSize];
+hal::PinMode g_pin_mode[kPinCount];
+bool g_pin_level[kPinCount];
+uint16_t g_free_ram = 4096;
+hal::ResetReason g_reset_reason = hal::ResetPowerOn;
+
+}  // namespace
 
 uint32_t nowUs() { return g_now_us; }
 void setTimeUs(uint32_t t) { g_now_us = t; }
@@ -61,6 +69,24 @@ bool RangeSensor::pop(hal::RangeSample& s) {
 uint8_t* eeprom() { return g_eeprom; }
 void eepromErase() { memset(g_eeprom, 0xFF, sizeof(g_eeprom)); }
 
+// ---- GPIO 与 MCU 诊断 ----
+void gpioReset() {
+  for (uint8_t i = 0; i < kPinCount; ++i) {
+    g_pin_mode[i] = hal::PinInput;
+    g_pin_level[i] = false;
+  }
+}
+
+hal::PinMode gpioMode(uint8_t pin) {
+  return pin < kPinCount ? g_pin_mode[pin] : hal::PinInput;
+}
+
+bool gpioLevel(uint8_t pin) { return pin < kPinCount ? g_pin_level[pin] : false; }
+
+void setFreeRam(uint16_t bytes) { g_free_ram = bytes; }
+
+void setResetReason(hal::ResetReason reason) { g_reset_reason = reason; }
+
 }  // namespace mock
 
 // ---- hal 的 MCU 服务 ----
@@ -69,9 +95,16 @@ namespace hal {
 uint32_t millis() { return mock::nowUs() / 1000UL; }
 uint32_t micros() { return mock::nowUs(); }
 
-void pinConfig(uint8_t, PinMode) {}
-void pinWrite(uint8_t, bool) {}
-bool pinRead(uint8_t) { return false; }
+void pinConfig(uint8_t pin, PinMode mode) {
+  if (pin < mock::kPinCount) mock::g_pin_mode[pin] = mode;
+}
+void pinWrite(uint8_t pin, bool level) {
+  if (pin < mock::kPinCount) mock::g_pin_level[pin] = level;
+}
+bool pinRead(uint8_t pin) { return pin < mock::kPinCount ? mock::g_pin_level[pin] : false; }
+
+uint16_t freeRam() { return mock::g_free_ram; }
+ResetReason resetReason() { return mock::g_reset_reason; }
 
 static bool g_watchdog = false;
 void watchdogEnable(uint16_t) { g_watchdog = true; }
@@ -79,6 +112,15 @@ void watchdogFeed() {}
 
 bool nvramLoad(void* data, uint16_t len) { return nvram::loadFrame(data, len); }
 bool nvramSave(const void* data, uint16_t len) { return nvram::saveFrame(data, len); }
+bool nvramLoadAt(void* data, uint16_t len, uint16_t addr) {
+  return nvram::loadFrameAt(data, len, addr);
+}
+bool nvramSaveAt(const void* data, uint16_t len, uint16_t addr) {
+  return nvram::saveFrameAt(data, len, addr);
+}
+bool nvramLoadAtMost(void* data, uint16_t max_len, uint16_t& stored_len, uint16_t addr) {
+  return nvram::loadFrameAtMost(data, max_len, stored_len, addr);
+}
 
 uint8_t flashReadByte(const void* addr) { return *static_cast<const uint8_t*>(addr); }
 void flashRead(void* dst, const void* src, uint16_t len) { memcpy(dst, src, len); }

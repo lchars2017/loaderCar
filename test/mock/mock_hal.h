@@ -170,9 +170,11 @@ struct SerialPort : public hal::SerialPort {
 };
 
 // ---- 模拟 EEPROM ----
+const uint16_t kEepromSize = 4096; ///< 模拟 EEPROM 的字节数，与 ATmega2560 一致
+
 /**
  * @brief 访问模拟 EEPROM。
- * @return 指向 1024 字节存储区的指针。
+ * @return 指向 kEepromSize 字节存储区的指针。
  */
 uint8_t* eeprom();
 
@@ -180,5 +182,37 @@ uint8_t* eeprom();
  * @brief 把模拟 EEPROM 恢复为 0xFF（从未写过的状态）。
  */
 void eepromErase();
+
+// ---- GPIO 与 MCU 诊断 ----
+/**
+ * @brief 把所有模拟引脚恢复为输入、低电平。
+ */
+void gpioReset();
+
+/**
+ * @brief 读取模拟引脚的配置模式。
+ * @param[in] pin 引脚编号。
+ * @return 引脚模式；编号越界时返回 hal::PinInput。
+ */
+hal::PinMode gpioMode(uint8_t pin);
+
+/**
+ * @brief 读取模拟引脚的电平。
+ * @param[in] pin 引脚编号。
+ * @return 高电平时返回 true；编号越界时返回 false。
+ */
+bool gpioLevel(uint8_t pin);
+
+/**
+ * @brief 设置 hal::freeRam() 的返回值。
+ * @param[in] bytes 空闲 RAM，单位字节。
+ */
+void setFreeRam(uint16_t bytes);
+
+/**
+ * @brief 设置 hal::resetReason() 的返回值。
+ * @param[in] reason 复位原因。
+ */
+void setResetReason(hal::ResetReason reason);
 
 }  // namespace mock

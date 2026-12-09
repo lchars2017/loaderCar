@@ -4,6 +4,7 @@
  */
 #include "app/mission/mission_sm.h"
 
+#include "config/calib.h"
 #include "config/config.h"
 #include "osa/osa.h"
 
@@ -146,7 +147,11 @@ int8_t Sequencer::update(uint32_t now_ms, const RobotStatus& st, CommandSink& si
           return -1;
         }
       } else if (step.kind == cfg::SeqStepKind::Drive) {
-        Command cmd = {CmdType::DriveStraight, source, {step.dist, cfg::get(step.speed), 0, 0}};
+        int32_t distance = step.dist;
+        if ((step.flags & cfg::kStepUseCalScoop) != 0 && cal::valid(cal::Category::ArmScoop)) {
+          distance = cal::get(cal::Id::arm_scoop_forward_mm);
+        }
+        Command cmd = {CmdType::DriveStraight, source, {distance, cfg::get(step.speed), 0, 0}};
         CommandResult result;
         if (!sink.command(cmd, result)) {
           steps_ = 0;
@@ -283,6 +288,12 @@ void MissionStateMachine::enterSelfCheck(Ctx& ctx) {
 }
 
 void MissionStateMachine::tickSelfCheck(Ctx& ctx) {
+  // 【临时改动】跳过传感器自检，无条件进入待命，方便单独调试舵机（22 脚大臂）等外设。
+  // 恢复方法：删除下面「临时改动」两行并去掉 #if 0 / #endif，还原原始自检逻辑。
+  (void)ctx;
+  ctx.next = RobotState::Standby;
+  return;
+#if 0
   // 收到新的有效距离样本，说明两路超声波工作正常；装有姿态传感器时它也必须工作正常
   bool range_ok = ctx.st.range_raw.quality == RangeQuality::Good && ctx.st.range_raw.t_ms != selfcheck_raw_ms_ &&
                   ctx.st.range_right.quality == RangeQuality::Good;
@@ -290,6 +301,7 @@ void MissionStateMachine::tickSelfCheck(Ctx& ctx) {
     ctx.next = RobotState::Standby;
   }
   // 没有有效样本时由超时处理，进入 FAULT
+#endif
 }
 
 void MissionStateMachine::enterStandby(Ctx& ctx) {

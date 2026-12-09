@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 
+#include "app/calibration/calibration_manager.h"
 #include "app/mission/mission_sm.h"
 #include "app/robot_types.h"
 #include "control/bucket/bucket_controller.h"
@@ -43,6 +44,7 @@ class RobotApi : public CommandSink {
         landmark_(landmark),
         pose_(pose),
         bucket_(bucket),
+        cal_(stereo, attitude, bucket),
         mission_(align) {}
 
   /**
@@ -121,6 +123,14 @@ class RobotApi : public CommandSink {
    * @param[in] present 装有时为 true。没有装时不做传感器失效的降级和故障处理。
    */
   void setImuPresent(bool present) { imu_present_ = present; }
+
+  /**
+   * @brief 设置运行模式。
+   * @param[in] run_mode true 表示运行模式（比赛自动流程）。
+   * @param[in] auto_start 运行模式下，上电自检完成后自动开始任务。
+   * @note 运行模式下，串口只能安全停车和复位，不能启动任务或控制外设。
+   */
+  void setRunMode(bool run_mode, bool auto_start);
   /**
    * @brief 重新校准陀螺仪零偏。
    * @return 校准成功时返回 true。
@@ -133,6 +143,15 @@ class RobotApi : public CommandSink {
    * @return 正在执行时返回 true。
    */
   bool sequenceActive() const { return seq_active_; }
+
+  /** @brief 当前标定会话类型。 */
+  CalSession calibrationSession() const { return cal_.session(); }
+
+  /** @brief 超声标定已采集的样本点数。 */
+  uint8_t calibrationPoints() const { return cal_.rangePoints(); }
+
+  /** @brief 当前标定采样进度，0～100。 */
+  uint8_t calibrationProgress() const { return cal_.progress(); }
 
  private:
   /**
@@ -157,6 +176,21 @@ class RobotApi : public CommandSink {
    */
   void newMotion();
 
+  /** @brief 调试输出的类型。 */
+  enum class DebugMode : uint8_t { None = 0, MotorOutput, OpenLoop };
+
+  /**
+   * @brief 判断当前是否允许执行直接操作外设的调试写入。
+   * @return 待命、空闲、没有故障时返回 true。
+   * @note 要求处于 Standby，并且任务、动作序列、底盘和工作臂都不在运动。
+   */
+  bool debugWritesAllowed() const;
+
+  /**
+   * @brief 取消正在进行的调试输出（电机直接输出或开环行驶）。
+   */
+  void cancelDebugOutput();
+
   Mobility& mobility_;
   DriveBase& base_;
   StereoRange& stereo_;         ///< 两路超声波的配对
@@ -166,6 +200,7 @@ class RobotApi : public CommandSink {
   LandmarkDetector& landmark_;
   PoseEstimator& pose_;
   BucketController& bucket_;
+  CalibrationManager cal_;
   MissionStateMachine mission_;
   Sequencer seq_;
 
@@ -175,6 +210,8 @@ class RobotApi : public CommandSink {
   RobotState last_state_ = RobotState::Init;
 
   bool start_signal_ = false;
+  bool run_mode_ = false;         ///< 运行模式：串口不能控制流程
+  bool auto_start_armed_ = false; ///< 运行模式下待触发的自动启动
   bool wall_reached_ = false;
   bool stuck_ = false;
   Landmark last_landmark_ = Landmark::None;  ///< 上一个采样周期的地标，用来只在变化时发送事件
@@ -182,8 +219,8 @@ class RobotApi : public CommandSink {
   bool seq_active_ = false;          ///< 正在通过 RunSequence 指令执行动作序列
   CmdSource seq_source_ = CmdSource::Console;
 
-  bool manual_active_ = false;       ///< 电机处于手动直接输出状态
-  uint32_t manual_until_ms_ = 0;     ///< 手动输出的截止时刻，超时后自动停车
+  DebugMode debug_mode_ = DebugMode::None; ///< 正在进行的调试输出
+  uint32_t debug_until_ms_ = 0;            ///< 调试输出的截止时刻
 
   uint32_t now_ms_ = 0;
   MoveStatus move_reported_ = MoveStatus::Idle;

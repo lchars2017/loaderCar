@@ -4,8 +4,11 @@
  */
 #include "app/robot_api.h"
 
+#include <math.h>
 #include <string.h>
 
+#include "config/calib.h"
+#include "control/calibration/arm_calib.h"
 #include "config/config.h"
 #include "hal/hal.h"
 #include "osa/osa.h"
@@ -73,8 +76,14 @@ void RobotApi::begin(uint32_t now_ms) {
   wall_reached_ = false;
   stuck_ = false;
   seq_active_ = false;
-  manual_active_ = false;
+  debug_mode_ = DebugMode::None;
+  cal_.begin(now_ms);
   mission_.begin();
+}
+
+void RobotApi::setRunMode(bool run_mode, bool auto_start) {
+  run_mode_ = run_mode;
+  auto_start_armed_ = auto_start;
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +99,9 @@ bool RobotApi::command(const Command& cmd, CommandResult& result) {
       seq_active_ = false;
       if (mission_running) mode_ = ControlMode::None;
     }
-    manual_active_ = false;
+    debug_mode_ = DebugMode::None;
+    bucket_.cancelDebug();
+    cal_.abort();
     if (cmd.type == CmdType::Halt) {
       mobility_.halt();
     } else {
@@ -113,18 +124,28 @@ bool RobotApi::command(const Command& cmd, CommandResult& result) {
     fault_ = ErrorCode::None;
     mode_ = ControlMode::None;
     seq_active_ = false;
+    debug_mode_ = DebugMode::None;
+    bucket_.cancelDebug();
+    cal_.abort();
     mission_.reset();
     osa::eventPost(static_cast<uint8_t>(Event::FaultCleared), 0);
     return accept(result);
   }
 
-  // 3. 有故障没有复位时不接受任何运动指令
+  // 3. 运行模式：串口只能安全停车和复位，不能启动任务或控制外设。
+  //    （安全停车和复位已经在上面的第 1、2 步处理并返回。）
+  if (run_mode_ && cmd.source == CmdSource::Console) {
+    reject(result, RejectReason::NotOwner);
+    return false;
+  }
+
+  // 4. 有故障没有复位时不接受任何运动指令
   if (fault_ != ErrorCode::None) {
     reject(result, RejectReason::FaultActive);
     return false;
   }
 
-  // 4. 指令源仲裁，然后执行
+  // 5. 指令源仲裁，然后执行
   if (!authorize(cmd, result)) return false;
   return dispatch(cmd, result);
 }
@@ -175,8 +196,31 @@ void RobotApi::newMotion() {
   stuck_ = false;
 }
 
+bool RobotApi::debugWritesAllowed() const {
+  return fault_ == ErrorCode::None && !mission_.running() && !seq_active_ &&
+         mission_.state() == RobotState::Standby && mobility_.isIdle() &&
+         bucket_.status() != BucketStatus::Moving;
+}
+
+void RobotApi::cancelDebugOutput() {
+  if (debug_mode_ == DebugMode::MotorOutput) {
+    base_.setRawOutput(0, 0);
+  } else if (debug_mode_ == DebugMode::OpenLoop) {
+    mobility_.halt();
+  }
+  debug_mode_ = DebugMode::None;
+  bucket_.cancelDebug();
+}
+
 bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
   int32_t scoop_speed = cfg::get(cfg::Id::scoop_speed_mm_s);
+
+  // 普通命令开始前取消调试输出，避免原始电机输出绕过底层的速度和姿态互锁。
+  // 调试命令和标定命令自己会覆盖输出，不需要先取消。
+  if (cmd.type != CmdType::SetMotorOutput && cmd.type != CmdType::DriveOpenLoop &&
+      cmd.type != CmdType::SetServoPulse && cmd.type != CmdType::Calibrate) {
+    cancelDebugOutput();
+  }
 
   switch (cmd.type) {
     // ---- 行驶 ----
@@ -197,6 +241,11 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
         reject(result, RejectReason::Busy);
         return false;
       }
+      // 开环调试只在待命、空闲时允许
+      if (cmd.type == CmdType::DriveOpenLoop && cmd.source == CmdSource::Console && !debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
       newMotion();
       MoveStatus s = MoveStatus::Failed;
       if (cmd.type == CmdType::DriveStraight) {
@@ -204,12 +253,21 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
       } else if (cmd.type == CmdType::DriveArc) {
         s = mobility_.driveArc(static_cast<int16_t>(cmd.arg[0]), cmd.arg[1], static_cast<uint16_t>(cmd.arg[2] < 0 ? 0 : cmd.arg[2]));
       } else {
+        bucket_.cancelDebug();
         mobility_.driveOpenLoop(static_cast<int16_t>(cmd.arg[0]), static_cast<int16_t>(cmd.arg[1]));
         s = MoveStatus::Running;
       }
       if (s != MoveStatus::Running) {
         reject(result, RejectReason::BadArgument);
         return false;
+      }
+      // 控制台开环命令显式给出超时才启用；直接 API 调用（arg[2] == 0）保持原来的持续运行行为
+      if (cmd.type == CmdType::DriveOpenLoop && cmd.source == CmdSource::Console && cmd.arg[2] > 0) {
+        int32_t timeout = cmd.arg[2];
+        if (timeout < 100) timeout = 100;
+        if (timeout > 10000) timeout = 10000;
+        debug_mode_ = DebugMode::OpenLoop;
+        debug_until_ms_ = now_ms_ + static_cast<uint32_t>(timeout);
       }
       return accept(result);
     }
@@ -302,7 +360,7 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
       return accept(result);
 
     case CmdType::SaveParams:
-      if (!cfg::save()) {
+      if (!cfg::save() || !cal::save()) {
         reject(result, RejectReason::BadArgument);
         return false;
       }
@@ -322,21 +380,171 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
       }
       return accept(result);
 
-    case CmdType::SetMotorOutput:
-      // 手动直接输出只在手动模式下可用，先结束当前的行驶指令
+    case CmdType::SetMotorOutput: {
+      // 手动直接输出只在待命、空闲时可用，先结束当前的行驶指令
       if (cmd.source != CmdSource::Console) {
         reject(result, RejectReason::NotOwner);
         return false;
       }
+      if (!debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      bucket_.cancelDebug();
       mobility_.halt();
       base_.setRawOutput(static_cast<int16_t>(cmd.arg[0]), static_cast<int16_t>(cmd.arg[1]));
-      manual_active_ = true;
-      manual_until_ms_ = now_ms_ + static_cast<uint32_t>(cfg::get(cfg::Id::manual_timeout_ms));
+      int32_t timeout = cmd.arg[2] > 0 ? cmd.arg[2] : cfg::get(cfg::Id::manual_timeout_ms);
+      if (timeout < 100) timeout = 100;
+      if (timeout > 5000) timeout = 5000;
+      debug_mode_ = DebugMode::MotorOutput;
+      debug_until_ms_ = now_ms_ + static_cast<uint32_t>(timeout);
       return accept(result);
+    }
+
+    case CmdType::SetServoPulse: {
+      // 调试脉宽：只允许控制台，在待命、空闲时执行
+      if (cmd.source != CmdSource::Console) {
+        reject(result, RejectReason::NotOwner);
+        return false;
+      }
+      if (!debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      if (cmd.arg[0] < 0 || cmd.arg[0] >= 4 || cmd.arg[1] < 500 || cmd.arg[1] > 2500) {
+        reject(result, RejectReason::BadArgument);
+        return false;
+      }
+      int32_t timeout = cmd.arg[2] > 0 ? cmd.arg[2] : 2000;
+      if (timeout < 100) timeout = 100;
+      if (timeout > 10000) timeout = 10000;
+      cancelDebugOutput();  // 同时取消电机直接输出和旧的舵机调试脉宽
+      if (!bucket_.debugPulse(static_cast<uint8_t>(cmd.arg[0]), static_cast<uint16_t>(cmd.arg[1]), now_ms_,
+                              static_cast<uint16_t>(timeout))) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      return accept(result);
+    }
+
+    case CmdType::ResetParams:
+      // 恢复默认值：只改 RAM，不写 EEPROM；要求空闲
+      if (cmd.source != CmdSource::Console) {
+        reject(result, RejectReason::NotOwner);
+        return false;
+      }
+      if (mission_.running() || seq_active_ || !mobility_.isIdle() || bucket_.status() == BucketStatus::Moving) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      cfg::defaults();
+      return accept(result);
+
+    case CmdType::Calibrate: {
+      // 标定操作只允许控制台；中止在故障状态下也可用，保存不要求空闲
+      if (cmd.source != CmdSource::Console) {
+        reject(result, RejectReason::NotOwner);
+        return false;
+      }
+      CalOp op = static_cast<CalOp>(cmd.arg[0]);
+      if (op == CalOp::Abort) {
+        cal_.abort();
+        return accept(result);
+      }
+      if (op == CalOp::Save) {
+        if (!cal::save()) {
+          reject(result, RejectReason::BadArgument);
+          return false;
+        }
+        return accept(result);
+      }
+      if (!debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      switch (op) {
+        case CalOp::Set:
+          if (cmd.arg[1] < 0 || cmd.arg[1] >= static_cast<int32_t>(cal::kCount) ||
+              !cal::set(static_cast<uint8_t>(cmd.arg[1]), cmd.arg[2])) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::Reset:
+          cal::reset(static_cast<uint16_t>(cmd.arg[1]));
+          return accept(result);
+        case CalOp::RangeStart:
+          if (!cal_.rangeStart()) {
+            reject(result, RejectReason::BadState);
+            return false;
+          }
+          return accept(result);
+        case CalOp::RangePoint:
+          if (!cal_.rangePoint(static_cast<int16_t>(cmd.arg[1]), static_cast<int16_t>(cmd.arg[2]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::RangeSolve:
+          if (!cal_.rangeSolve()) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::ImuLevel:
+          if (!cal_.imuLevel()) {
+            reject(result, RejectReason::BadState);
+            return false;
+          }
+          return accept(result);
+        case CalOp::ArmMark:
+          if (cmd.arg[1] < 0 || cmd.arg[1] >= 4 ||
+              !cal_.armMark(static_cast<uint8_t>(cmd.arg[1]), static_cast<int16_t>(cmd.arg[2]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::ArmSolve:
+          if (cmd.arg[1] < 0 || cmd.arg[1] >= 4 ||
+              !cal_.armSolve(static_cast<uint8_t>(cmd.arg[1]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::PoseMark:
+          if (!cal_.poseMark(static_cast<PoseId>(cmd.arg[1]), static_cast<uint8_t>(cmd.arg[2]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::PoseSave:
+          if (!cal_.poseSave(static_cast<PoseId>(cmd.arg[1]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::ArmGround:
+          if (!cal_.armGround()) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        case CalOp::ScoopSet:
+          if (!cal_.scoopSet(static_cast<int16_t>(cmd.arg[1]))) {
+            reject(result, RejectReason::BadArgument);
+            return false;
+          }
+          return accept(result);
+        default:
+          break;
+      }
+      reject(result, RejectReason::BadArgument);
+      return false;
+    }
 
     case CmdType::StartMission:
       // 启动任务：只能在待命状态下。控制权交给任务流程，之后只有它发出的指令有效。
-      if (!mission_.canStart() || seq_active_) {
+      if (!mission_.canStart() || seq_active_ || cal_.active()) {
         reject(result, RejectReason::BadState);
         return false;
       }
@@ -362,7 +570,8 @@ void RobotApi::raiseFault(ErrorCode err) {
   fault_state_ = mission_.state();
   mission_.forceFault();
   seq_active_ = false;
-  manual_active_ = false;
+  debug_mode_ = DebugMode::None;
+  cal_.abort();
   mobility_.halt();
   bucket_.hold();
   osa::eventPost(static_cast<uint8_t>(Event::FaultRaised), static_cast<int16_t>(err));
@@ -388,6 +597,14 @@ RobotStatus RobotApi::status() const {
   st.range = stereo_.left();
   st.range_raw = stereo_.leftRaw();
   st.range_right = stereo_.right();
+  st.range_sample = stereo_.leftSample();
+  st.range_sample_valid = stereo_.leftHasSample();
+  st.range_no_echo_count = stereo_.leftNoEchoCount();
+  st.range_samples = stereo_.leftSampleCount();
+  st.range_sample_right = stereo_.rightSample();
+  st.range_sample_right_valid = stereo_.rightHasSample();
+  st.range_no_echo_right = stereo_.rightNoEchoCount();
+  st.range_samples_right = stereo_.rightSampleCount();
   StereoReading stereo = readStereo(stereo_);
   st.range_mean_mm = stereo.distance_mm;
   st.range_mean_valid = stereo.distance_valid;
@@ -400,10 +617,25 @@ RobotStatus RobotApi::status() const {
   st.on_ramp = attitude.on_ramp;
   st.heading_from_imu = attitude.imu_used;
   st.imu_healthy = !imu_present_ || attitude_.healthy(now_ms_);
+  st.calib_mask = cal::validMask();
+  st.calib_dirty = cal::dirty();
 
   st.move = mobility_.status();
   st.bucket = bucket_.status();
   bucket_.joints(st.joints);
+  st.calib_session = static_cast<uint8_t>(cal_.session());
+  st.calib_points = cal_.rangePoints();
+  st.calib_progress = cal_.progress();
+  if (cal::valid(cal::Category::ArmGeom)) {
+    float boom = static_cast<float>(cal::get(cal::Id::arm_boom_mm));
+    float forearm = static_cast<float>(cal::get(cal::Id::arm_forearm_mm));
+    float bucket = static_cast<float>(cal::get(cal::Id::arm_bucket_mm));
+    float pivot_x = static_cast<float>(cal::get(cal::Id::arm_pivot_x_mm));
+    float pivot_z = static_cast<float>(cal::get(cal::Id::arm_pivot_z_mm));
+    ArmTip tip = bucketTipForward(st.joints, boom, forearm, bucket, pivot_x, pivot_z);
+    st.arm_tip_x_mm = static_cast<int16_t>(tip.x_mm >= 0.0f ? tip.x_mm + 0.5f : tip.x_mm - 0.5f);
+    st.arm_tip_z_mm = static_cast<int16_t>(tip.z_mm >= 0.0f ? tip.z_mm + 0.5f : tip.z_mm - 0.5f);
+  }
 
   st.start_signal = start_signal_;
   st.wall_reached = wall_reached_;
@@ -438,6 +670,7 @@ void RobotApi::updateRange(uint32_t now_ms) {
 
 void RobotApi::update(uint32_t now_ms) {
   now_ms_ = now_ms;
+  cal_.update(now_ms);
 
   // ---- 感知：地标检测 ----
   pose_.update(base_.pose());
@@ -496,9 +729,11 @@ void RobotApi::update(uint32_t now_ms) {
     return;
   }
 
-  // ---- 启动信号：待命状态下收到启动信号就开始执行任务 ----
-  if (start_signal_ && mission_.canStart() && !seq_active_ &&
+  // ---- 启动：待命状态下收到启动信号，或运行模式下自检完成后自动启动 ----
+  bool auto_start = auto_start_armed_;
+  if ((start_signal_ || auto_start) && mission_.canStart() && !seq_active_ &&
       (mode_ == ControlMode::None || mode_ == ControlMode::Auto)) {
+    auto_start_armed_ = false;  // 只触发一次
     mobility_.stop();
     mode_ = ControlMode::Auto;
     mission_.requestStart();
@@ -511,10 +746,14 @@ void RobotApi::updateSafety(uint32_t now_ms) {
   // 事件队列溢出说明事件没有被及时处理
   if (osa::eventOverflow()) raiseFault(ErrorCode::EventOverflow);
 
-  // 手动模式下，调试指令中断超过设定时间就自动停车
-  if (manual_active_ && static_cast<int32_t>(now_ms - manual_until_ms_) >= 0) {
-    base_.setRawOutput(0, 0);
-    manual_active_ = false;
+  // 调试输出超时：电机直接输出归零，开环行驶立即停车
+  if (debug_mode_ != DebugMode::None && static_cast<int32_t>(now_ms - debug_until_ms_) >= 0) {
+    if (debug_mode_ == DebugMode::MotorOutput) {
+      base_.setRawOutput(0, 0);
+    } else {
+      mobility_.halt();
+    }
+    debug_mode_ = DebugMode::None;
   }
 
   // 防撞：行驶中前方距离小于减速距离时减速，小于紧急距离时停车

@@ -78,6 +78,7 @@ python script/host_test.py --sanitize         # 打开未定义行为检查
 | `seq scoop` / `seq dump` | 单独执行铲取 / 卸货序列 |
 | `params` | 逐行列出全部配置项 |
 | `get <配置项>` / `set <配置项> <值>` / `save` | 读取 / 修改 / 保存配置到 EEPROM |
+| `cal ...` | 标定：超声安装几何、IMU 零位、工作臂端点/姿态/下斗；见 [docs/calibration.md](docs/calibration.md) |
 | `log on` / `log bin` / `log off` | 文字遥测 / 二进制遥测 / 关闭 |
 | `tasks` | 查看各周期任务的执行时间 |
 | `help` | 帮助 |
@@ -115,6 +116,7 @@ libs/Servo/              第三方 Servo 库 1.3.0
 |---|---|
 | 机构尺寸、车身尺寸、传感器安装位置、场地尺寸 | [config/robot_params.h](config/robot_params.h)，编译期常量，改完要重新编译 |
 | 速度、加减速、滤波、超时、对位阈值等控制参数 | [src/config/config_table.h](src/config/config_table.h) 的 `CONFIG_TABLE` 清单，可在运行时用串口 `set` / `save` 调整 |
+| 单机安装偏差、关节脉宽端点、预设姿态、下斗距离 | 独立标定块，用串口 `cal` 命令采集/写入；见 [docs/calibration.md](docs/calibration.md) |
 | 引脚、舵机脉宽、看门狗开关 | 同上文件后半部分的硬件 IO 常量，改完要重新编译 |
 | 轨迹段和铲取 / 卸货动作序列 | [src/config/mission_table.cpp](src/config/mission_table.cpp) |
 | 任务状态流程 | [src/app/mission/mission_sm.cpp](src/app/mission/mission_sm.cpp) |
@@ -132,6 +134,7 @@ libs/Servo/              第三方 Servo 库 1.3.0
 | 文档 | 内容 |
 |---|---|
 | [docs/quickstart.md](docs/quickstart.md) | 启动链、调度器、模块细节、串口命令、上板检查 |
+| [docs/calibration.md](docs/calibration.md) | 超声安装几何、IMU 零位、工作臂端点/姿态/下斗的标定流程 |
 | [docs/hardware.md](docs/hardware.md) | 硬件型号、供电结构、接线方式 |
 | [docs/software.md](docs/software.md) | 需求、详细设计、设计决策和待确认事项 |
 | [CLAUDE.md](CLAUDE.md) | 代码分层、注释规范、测试约定和开发命令 |

@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "config/calib.h"
 #include "config/config.h"
 
 namespace {
@@ -44,6 +45,73 @@ const cfg::Id kPoseParam[static_cast<uint8_t>(PoseId::Count)][4] = {
 const uint16_t kUsAtMin[4] = {SERVO_PULSE_MIN_US_0, SERVO_PULSE_MIN_US_1, SERVO_PULSE_MIN_US_2, SERVO_PULSE_MIN_US_3};
 const uint16_t kUsAtMax[4] = {SERVO_PULSE_MAX_US_0, SERVO_PULSE_MAX_US_1, SERVO_PULSE_MAX_US_2, SERVO_PULSE_MAX_US_3};
 
+// 标定块中每个关节的端点
+const cal::Id kCalUsMin[4] = {cal::Id::arm_j0_us_min, cal::Id::arm_j1_us_min, cal::Id::arm_j2_us_min,
+                              cal::Id::arm_j3_us_min};
+const cal::Id kCalUsMax[4] = {cal::Id::arm_j0_us_max, cal::Id::arm_j1_us_max, cal::Id::arm_j2_us_max,
+                              cal::Id::arm_j3_us_max};
+const cal::Id kCalAngleMin[4] = {cal::Id::arm_j0_angle_min_deg10, cal::Id::arm_j1_angle_min_deg10,
+                                 cal::Id::arm_j2_angle_min_deg10, cal::Id::arm_j3_angle_min_deg10};
+const cal::Id kCalAngleMax[4] = {cal::Id::arm_j0_angle_max_deg10, cal::Id::arm_j1_angle_max_deg10,
+                                 cal::Id::arm_j2_angle_max_deg10, cal::Id::arm_j3_angle_max_deg10};
+
+// 标定块中每个预设姿态的 4 个关节角度
+const cal::Id kCalPose[static_cast<uint8_t>(PoseId::Count)][4] = {
+    {cal::Id::pose0_j0_deg10, cal::Id::pose0_j1_deg10, cal::Id::pose0_j2_deg10, cal::Id::pose0_j3_deg10},
+    {cal::Id::pose1_j0_deg10, cal::Id::pose1_j1_deg10, cal::Id::pose1_j2_deg10, cal::Id::pose1_j3_deg10},
+    {cal::Id::pose2_j0_deg10, cal::Id::pose2_j1_deg10, cal::Id::pose2_j2_deg10, cal::Id::pose2_j3_deg10},
+    {cal::Id::pose3_j0_deg10, cal::Id::pose3_j1_deg10, cal::Id::pose3_j2_deg10, cal::Id::pose3_j3_deg10},
+    {cal::Id::pose4_j0_deg10, cal::Id::pose4_j1_deg10, cal::Id::pose4_j2_deg10, cal::Id::pose4_j3_deg10},
+    {cal::Id::pose5_j0_deg10, cal::Id::pose5_j1_deg10, cal::Id::pose5_j2_deg10, cal::Id::pose5_j3_deg10},
+    {cal::Id::pose6_j0_deg10, cal::Id::pose6_j1_deg10, cal::Id::pose6_j2_deg10, cal::Id::pose6_j3_deg10},
+};
+
+/**
+ * @brief 判断一个关节的标定端点是否有效。
+ * @param[in] joint 关节编号 0～3。
+ * @return 该类标定有效时返回 true。
+ */
+bool jointCalibrated(uint8_t joint) {
+  uint16_t bit = static_cast<uint16_t>(static_cast<uint16_t>(cal::Category::ArmJ0) << joint);
+  return cal::valid(static_cast<cal::Category>(bit));
+}
+
+/**
+ * @brief 读取一个关节的角度下限。
+ * @param[in] joint 关节编号 0～3。
+ * @return 角度，0.1°。
+ */
+int32_t jointAngleMin(uint8_t joint) {
+  return jointCalibrated(joint) ? cal::get(kCalAngleMin[joint]) : cfg::get(kJointParam[joint][kMin]);
+}
+
+/**
+ * @brief 读取一个关节的角度上限。
+ * @param[in] joint 关节编号 0～3。
+ * @return 角度，0.1°。
+ */
+int32_t jointAngleMax(uint8_t joint) {
+  return jointCalibrated(joint) ? cal::get(kCalAngleMax[joint]) : cfg::get(kJointParam[joint][kMax]);
+}
+
+/**
+ * @brief 读取一个关节的角度下限对应的脉宽。
+ * @param[in] joint 关节编号 0～3。
+ * @return 脉宽，µs。
+ */
+uint16_t jointUsMin(uint8_t joint) {
+  return jointCalibrated(joint) ? static_cast<uint16_t>(cal::get(kCalUsMin[joint])) : kUsAtMin[joint];
+}
+
+/**
+ * @brief 读取一个关节的角度上限对应的脉宽。
+ * @param[in] joint 关节编号 0～3。
+ * @return 脉宽，µs。
+ */
+uint16_t jointUsMax(uint8_t joint) {
+  return jointCalibrated(joint) ? static_cast<uint16_t>(cal::get(kCalUsMax[joint])) : kUsAtMax[joint];
+}
+
 /**
  * @brief 计算余弦缓动曲线在某一时刻的值。
  * @param[in] t 从动作开始经过的时间，单位 ms。
@@ -62,8 +130,8 @@ uint32_t easeValue(uint32_t t, uint32_t duration) {
 
 int16_t BucketController::clampAngle(uint8_t joint, int16_t angle_deg10) {
   if (joint >= 4) return angle_deg10;
-  int32_t lo = cfg::get(kJointParam[joint][kMin]);
-  int32_t hi = cfg::get(kJointParam[joint][kMax]);
+  int32_t lo = jointAngleMin(joint);
+  int32_t hi = jointAngleMax(joint);
   if (lo > hi) {
     int32_t t = lo;
     lo = hi;
@@ -75,23 +143,41 @@ int16_t BucketController::clampAngle(uint8_t joint, int16_t angle_deg10) {
 }
 
 uint16_t bucketAngleToUs(uint8_t joint, int16_t angle_deg10) {
-  int32_t lo = cfg::get(kJointParam[joint][kMin]);
-  int32_t hi = cfg::get(kJointParam[joint][kMax]);
+  if (joint >= 4) return 0;
+  int32_t lo = jointAngleMin(joint);
+  int32_t hi = jointAngleMax(joint);
   angle_deg10 = BucketController::clampAngle(joint, angle_deg10);
-  if (hi == lo) return kUsAtMin[joint];
+  if (hi == lo) return jointUsMin(joint);
   // 每个关节标定两个端点（最小角度、最大角度对应的脉宽），中间按线性插值
-  int32_t us = static_cast<int32_t>(kUsAtMin[joint]) +
-               static_cast<int32_t>(angle_deg10 - lo) * (static_cast<int32_t>(kUsAtMax[joint]) - static_cast<int32_t>(kUsAtMin[joint])) /
-                   (hi - lo);
+  int32_t us_lo = jointUsMin(joint);
+  int32_t us_hi = jointUsMax(joint);
+  int32_t us = us_lo + static_cast<int32_t>(angle_deg10 - lo) * (us_hi - us_lo) / (hi - lo);
   if (us < 500) us = 500;
   if (us > 2500) us = 2500;
   return static_cast<uint16_t>(us);
 }
 
+int16_t bucketUsToAngle(uint8_t joint, uint16_t pulse_us) {
+  if (joint >= 4) return 0;
+  int32_t lo = jointAngleMin(joint);
+  int32_t hi = jointAngleMax(joint);
+  int32_t us = pulse_us;
+  if (us < 500) us = 500;
+  if (us > 2500) us = 2500;
+  int32_t us_lo = jointUsMin(joint);
+  int32_t us_hi = jointUsMax(joint);
+  if (hi == lo || us_hi == us_lo) return BucketController::clampAngle(joint, static_cast<int16_t>(lo));
+  int32_t angle = lo + (us - us_lo) * (hi - lo) / (us_hi - us_lo);
+  return BucketController::clampAngle(joint, static_cast<int16_t>(angle));
+}
+
 void BucketController::poseAngles(PoseId pose, BucketPose& out) {
   if (static_cast<uint8_t>(pose) >= static_cast<uint8_t>(PoseId::Count)) pose = PoseId::Travel;
+  bool use_cal = cal::valid(cal::Category::ArmPoses);
   for (uint8_t j = 0; j < 4; ++j) {
-    out[j] = clampAngle(j, cfg::getI16(kPoseParam[static_cast<uint8_t>(pose)][j]));
+    int32_t angle = use_cal ? cal::get(kCalPose[static_cast<uint8_t>(pose)][j])
+                            : cfg::get(kPoseParam[static_cast<uint8_t>(pose)][j]);
+    out[j] = clampAngle(j, static_cast<int16_t>(angle));
   }
 }
 
@@ -108,10 +194,12 @@ void BucketController::begin() {
   }
   status_ = BucketStatus::Idle;
   armed_ = false;
+  cancelDebug();
 }
 
 bool BucketController::start(const BucketPose& target, uint16_t time_limit_ms) {
   if (status_ == BucketStatus::Moving) return false;
+  cancelDebug();
   for (uint8_t j = 0; j < 4; ++j) {
     target_[j] = clampAngle(j, target[j]);
     start_[j] = current_[j];
@@ -137,10 +225,33 @@ void BucketController::hold() {
   // 不再改变角度，舵机保持最后的脉宽
   status_ = BucketStatus::Idle;
   armed_ = false;
+  cancelDebug();
+}
+
+void BucketController::cancelDebug() { debug_active_ = false; }
+
+bool BucketController::debugPulse(uint8_t joint, uint16_t pulse_us, uint32_t now_ms, uint16_t timeout_ms) {
+  if (joint >= 4 || servos_[joint] == 0) return false;
+  if (status_ == BucketStatus::Moving) return false;
+  if (pulse_us < 500) pulse_us = 500;
+  if (pulse_us > 2500) pulse_us = 2500;
+  if (timeout_ms == 0) timeout_ms = 2000;
+  // 反算角度，让下一次正常动作从舵机的实际位置开始，避免跳变
+  current_[joint] = bucketUsToAngle(joint, pulse_us);
+  debug_active_ = true;
+  debug_until_ms_ = now_ms + static_cast<uint32_t>(timeout_ms);
+  status_ = BucketStatus::Idle;
+  armed_ = false;
+  servos_[joint]->writeUs(pulse_us);
+  return true;
 }
 
 void BucketController::joints(BucketPose& out) const {
   memcpy(out, current_, sizeof(current_));
+}
+
+uint16_t BucketController::currentPulse(uint8_t joint) const {
+  return joint < 4 ? bucketAngleToUs(joint, current_[joint]) : 0;
 }
 
 bool BucketController::atPose(PoseId pose, int16_t tol_deg10) const {
@@ -154,6 +265,9 @@ bool BucketController::atPose(PoseId pose, int16_t tol_deg10) const {
 }
 
 void BucketController::update(uint32_t now_ms) {
+  // 调试脉宽超时：只解除覆盖，不写舵机，舵机保持最后的脉宽
+  if (debug_active_ && static_cast<int32_t>(now_ms - debug_until_ms_) >= 0) debug_active_ = false;
+  if (debug_active_) return;
   if (status_ != BucketStatus::Moving) return;
 
   if (armed_) {

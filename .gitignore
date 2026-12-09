@@ -8,4 +8,7 @@ build/
 *.csv
 *.png
 
+# 固件发布包中的二进制，只提交源码和烧录说明
+output/*.hex
+
 __pycache__/

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "app/heading_fusion.h"
+#include "config/calib.h"
 #include "config/config.h"
 #include "control/detection/stereo_range.h"
 #include "control/perception/attitude.h"
@@ -131,6 +132,42 @@ class ScriptedOdometry : public IOdometry {
 }  // namespace
 
 // ---------------------------------------------------------------------------
+// AttitudeEstimator
+// ---------------------------------------------------------------------------
+TEST(attitude, uses_calibrated_level_zero_and_gyro_bias) {
+  AttitudeRig r;
+  cal::defaults();
+  CHECK(cal::set(cal::Id::imu_pitch_zero_deg10, 30));
+  CHECK(cal::set(cal::Id::imu_roll_zero_deg10, -15));
+  CHECK(cal::set(cal::Id::imu_gyro_bias_mrad_s, 25));
+  // IMU 安装成俯仰 +3°、横滚 -1.5°；静止水平时加速度计看到的就是这个重力方向
+  g_imu.accel[0] = -52;
+  g_imu.accel[1] = -26;
+  g_imu.accel[2] = 999;
+  g_imu.gyro_z = 25;
+  r.run(200);
+  Attitude a = r.attitude.attitude();
+  CHECK_NEAR(0.0, a.pitch_deg10, 2.0);
+  CHECK_NEAR(0.0, a.roll_deg10, 2.0);
+  CHECK_NEAR(0.0, a.rate_mrad_s, 2.0);
+  cal::defaults();
+}
+
+TEST(attitude, freezes_tilt_when_acceleration_is_large) {
+  AttitudeRig r;
+  g_imu.accel[0] = -52;
+  g_imu.accel[1] = 0;
+  g_imu.accel[2] = 999;
+  r.run(100);
+  int16_t before = r.attitude.attitude().pitch_deg10;
+  // 模长远离 1 g：认为正在加减速/受冲击，倾角保持不变
+  g_imu.accel[0] = -1200;
+  g_imu.accel[2] = 0;
+  r.run(100);
+  CHECK_EQ(before, r.attitude.attitude().pitch_deg10);
+}
+
+// ---------------------------------------------------------------------------
 // StereoRange
 // ---------------------------------------------------------------------------
 TEST(stereo, sensors_are_triggered_alternately) {
@@ -155,6 +192,29 @@ TEST(stereo, angle_from_distance_difference) {
   r.run(1500);  // 等低通滤波稳定
   CHECK(r.stereo.angleValid());
   CHECK_NEAR(-85.0, r.stereo.angleDeg10(), 8.0);
+}
+
+TEST(stereo, calibrated_geometry_returns_body_center_distance) {
+  StereoRig r;
+  cal::defaults();
+  // 安装几何：两路都在车体中心前方 130 mm，左右各 100 mm，平行安装。
+  CHECK(cal::set(cal::Id::range_l_fwd_mm, 130));
+  CHECK(cal::set(cal::Id::range_r_fwd_mm, 130));
+  CHECK(cal::set(cal::Id::range_l_lat_mm, 100));
+  CHECK(cal::set(cal::Id::range_r_lat_mm, -100));
+  CHECK(cal::set(cal::Id::range_l_yaw_deg10, 0));
+  CHECK(cal::set(cal::Id::range_r_yaw_deg10, 0));
+  CHECK(cal::set(cal::Id::range_l_scale_pm, 1000));
+  CHECK(cal::set(cal::Id::range_r_scale_pm, 1000));
+
+  // 车体中心到墙 500 mm、相对角 10° 时，两路的理论距离
+  g_left_mm = 360;
+  g_right_mm = 395;
+  r.run(1500);
+  CHECK(r.stereo.angleValid());
+  CHECK_NEAR(100.0, r.stereo.angleDeg10(), 5.0);
+  CHECK_NEAR(500.0, r.stereo.distanceMm(), 3.0);
+  cal::defaults();
 }
 
 TEST(stereo, angle_is_invalid_when_sensors_disagree) {

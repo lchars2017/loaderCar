@@ -4,6 +4,7 @@
  */
 #include "app/robot_system.h"
 
+#include "config/calib.h"
 #include "config/config.h"
 #include "hal/hal.h"
 #include "osa/osa.h"
@@ -60,7 +61,8 @@ RobotSystem::RobotSystem(const HalDevices& devices)
       fusion_(attitude_),
       bucket_(devices.servo),
       api_(mobility_, base_, stereo_, landmark_, pose_, align_, attitude_, bucket_),
-      console_(*serial_, api_) {
+      console_(*serial_, api_,
+               ConsoleDevices(devices.left_encoder, devices.right_encoder, devices.servo)) {
   instance_ = this;
   // 有编码器时用编码器推算位姿，否则按指令速度积分
   bool has_encoder = devices.left_encoder != 0 && devices.right_encoder != 0;
@@ -94,9 +96,12 @@ void RobotSystem::applyConfig() {
   enc_odom_.setMmPerCount(3.14159265f * static_cast<float>(cfg::get(cfg::Id::wheel_dia_mm)) / static_cast<float>(cpr));
 }
 
-void RobotSystem::init(uint32_t now_ms) {
+void RobotSystem::init(uint32_t now_ms, bool run_mode) {
+  run_mode_ = run_mode;
   // 配置：EEPROM 中的数据无效时使用默认值
   if (!cfg::load()) cfg::defaults();
+  // 标定块独立于配置表：没有有效槽时保持默认值，未标定类别由 cal::valid() 判断
+  cal::load();
 
   // 上电安全：电机输出为 0，舵机立即输出初始位
   base_.begin();
@@ -117,8 +122,12 @@ void RobotSystem::init(uint32_t now_ms) {
 #endif
 
   api_.begin(now_ms);
+  // 运行模式：只在上电复位时自动开始任务；看门狗、欠压或手动复位后回到待命，
+  // 防止任务进行到一半复位后小车自己冲出去重新跑。
+  const bool auto_start = run_mode_ && hal::resetReason() == hal::ResetPowerOn;
+  api_.setRunMode(run_mode_, auto_start);
   serial_->begin(DEBUG_BAUD);
-  console_.begin(now_ms);
+  console_.begin(now_ms, run_mode_);
 
   // 姿态传感器在位时校准陀螺仪零偏。上电时小车必须是静止的。
   // 校准要连续读取几十个样本，大约占用 100 ms，只在初始化时做一次。

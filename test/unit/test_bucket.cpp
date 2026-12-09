@@ -179,3 +179,31 @@ TEST(bucket, pose_already_reached_finishes_at_once) {
   r.tick();
   CHECK_EQ(static_cast<int>(BucketStatus::Done), static_cast<int>(r.bucket.status()));
 }
+
+TEST(bucket, debug_pulse_freezes_and_releases) {
+  Rig r;
+  CHECK(r.bucket.debugPulse(0, 1500, r.now_ms, 200));
+  CHECK(r.bucket.debugActive());
+  CHECK_EQ(1500, r.servos[0].lastUs);
+
+  // 调试期间暂停插补，舵机保持调试脉宽
+  BucketPose p;
+  r.bucket.joints(p);
+  CHECK_EQ(bucketUsToAngle(0, 1500), p[0]);
+  r.run(100);
+  CHECK(r.bucket.debugActive());
+  CHECK_EQ(1500, r.servos[0].lastUs);
+
+  // 超时后解除覆盖，但不改写舵机
+  r.run(200);
+  CHECK(!r.bucket.debugActive());
+  CHECK_EQ(1500, r.servos[0].lastUs);
+
+  // 正常的动作会取消调试覆盖
+  CHECK(r.bucket.debugPulse(1, 1500, r.now_ms, 1000));
+  BucketPose target;
+  r.bucket.joints(target);
+  target[1] = 900;
+  CHECK(r.bucket.moveToCustom(target, 0));
+  CHECK(!r.bucket.debugActive());
+}

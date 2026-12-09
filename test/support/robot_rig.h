@@ -24,8 +24,11 @@ struct RobotRig {
   mock::RangeSensor range;   ///< 超声波 #1（左前）
   mock::RangeSensor range2;  ///< 超声波 #2（右前）
   mock::Imu imu;             ///< 姿态传感器（MPU6050）
+  mock::Encoder enc_left;    ///< 左编码器（默认不接入）
+  mock::Encoder enc_right;   ///< 右编码器（默认不接入）
   mock::SerialPort serial;
   RobotSystem* system = 0;
+  bool runMode_ = false;         ///< 是否以运行模式启动
 
   double wallX = 1400;         ///< 场地 x 方向的尺寸，单位 mm
   double wallY = 1400;         ///< 场地 y 方向的尺寸，单位 mm
@@ -46,8 +49,11 @@ struct RobotRig {
   /**
    * @brief 装配整车并初始化。
    * @param[in] now_ms 上电时刻，单位 ms。
+   * @param[in] useEncoders true 表示接入模拟编码器；默认使用时间里程计。
+   * @param[in] runMode true 表示运行模式（比赛自动流程）；默认调试模式。
    */
-  explicit RobotRig(uint32_t now_ms = 0) {
+  explicit RobotRig(uint32_t now_ms = 0, bool useEncoders = false, bool runMode = false) {
+    runMode_ = runMode;
     for (uint8_t i = 0; i < 4; ++i) servoPtr[i] = &servos[i];
     current = this;
     range.distance = &RobotRig::measureLeft;
@@ -55,12 +61,15 @@ struct RobotRig {
     imu.fetch = &RobotRig::readImu;
     mock::setTimeUs(0);
     mock::eepromErase();
+    mock::gpioReset();
     osa::reset();
 
-    HalDevices devices = {left,     right,  servoPtr, range, range2, hasImu ? &imu : 0,
-                          0,        0,      &serial};
+    HalDevices devices = {left, right, servoPtr, range, range2, hasImu ? &imu : 0,
+                          useEncoders ? &enc_left : 0, useEncoders ? &enc_right : 0, &serial};
     system = new RobotSystem(devices);
-    system->init(now_ms);
+    // 自动化测试默认使用脚本式输出，避免提示符/回显改变已有断言
+    system->setConsoleInteractive(false);
+    system->init(now_ms, runMode_);
   }
 
   /**
@@ -77,6 +86,12 @@ struct RobotRig {
    * @return 调度接口的引用。
    */
   RobotApi& api() { return system->api(); }
+
+  /**
+   * @brief 打开或关闭串口 Shell 的交互模式。
+   * @param[in] on true 表示提示符、回显和历史。
+   */
+  void setInteractive(bool on) { system->setConsoleInteractive(on); }
 
   /**
    * @brief 读取整车状态。

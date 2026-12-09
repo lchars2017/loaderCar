@@ -48,9 +48,11 @@ class RobotSystem {
   /**
    * @brief 上电后调用一次。
    * @param[in] now_ms 当前时刻，单位 ms。
-   * @note 加载配置、初始化各模块、登记周期任务、启用看门狗。
+   * @param[in] run_mode true 表示运行模式（比赛自动流程），false 为调试模式。
+   * @note 加载配置、初始化各模块、登记周期任务、启用看门狗；运行模式下
+   *       只在「上电复位」时自动开始任务，其余复位（看门狗、欠压、手动）回到待命。
    */
-  void init(uint32_t now_ms);
+  void init(uint32_t now_ms, bool run_mode = false);
 
   /**
    * @brief 读取调度接口。
@@ -69,6 +71,13 @@ class RobotSystem {
   AttitudeEstimator& attitude() { return attitude_; }
   /** @brief 上电时陀螺仪零偏是否校准成功（没有装姿态传感器时为 false）。 */
   bool imuCalibrated() const { return imu_calibrated_; }
+
+  /**
+   * @brief 打开或关闭串口 Shell 的交互式编辑。
+   * @param[in] on true 表示提示符、回显和命令历史。
+   * @note 自动化测试在 init() 之前关闭它，保持脚本式输出不变。
+   */
+  void setConsoleInteractive(bool on) { console_.setInteractive(on); }
 
  private:
   /**
@@ -99,6 +108,7 @@ class RobotSystem {
   static RobotSystem* instance_;
   bool has_imu_ = false;         ///< 整车上装有姿态传感器
   bool imu_calibrated_ = false;  ///< 上电时陀螺仪零偏校准成功
+  bool run_mode_ = false;        ///< 运行模式：比赛自动流程，串口不能控制
 
   hal::SerialPort* serial_;
 

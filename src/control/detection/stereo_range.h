@@ -55,6 +55,23 @@ class StereoRange {
   /** @brief 右路中值滤波后的距离，供地标检测使用。 */
   RangeReading rightRaw() const { return probes_[1]->raw(); }
 
+  /** @brief 左路最近一次原始回波样本。 */
+  hal::RangeSample leftSample() const { return probes_[0]->lastSample(); }
+  /** @brief 右路最近一次原始回波样本。 */
+  hal::RangeSample rightSample() const { return probes_[1]->lastSample(); }
+  /** @brief 左路是否已经收到过原始样本。 */
+  bool leftHasSample() const { return probes_[0]->hasSample(); }
+  /** @brief 右路是否已经收到过原始样本。 */
+  bool rightHasSample() const { return probes_[1]->hasSample(); }
+  /** @brief 左路连续无回波次数。 */
+  uint8_t leftNoEchoCount() const { return probes_[0]->noEchoCount(); }
+  /** @brief 右路连续无回波次数。 */
+  uint8_t rightNoEchoCount() const { return probes_[1]->noEchoCount(); }
+  /** @brief 左路已处理的样本总数。 */
+  uint32_t leftSampleCount() const { return probes_[0]->sampleCount(); }
+  /** @brief 右路已处理的样本总数。 */
+  uint32_t rightSampleCount() const { return probes_[1]->sampleCount(); }
+
   /**
    * @brief 判断相对角是否可以使用。
    * @return 两路都有效、时间上配对、距离差和相对角都在配置的范围内时返回 true。

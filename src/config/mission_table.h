@@ -72,6 +72,9 @@ enum class SeqStepKind : uint8_t {
 /** @brief Drive 步的标志位：顶住障碍时提前结束。 */
 const uint8_t kStepUntilStuck = 0x01;
 
+/** @brief Drive 步的标志位：距离改用标定块中的铲取前进距离。 */
+const uint8_t kStepUseCalScoop = 0x02;
+
 /** @brief 动作序列中的一步。 */
 struct SeqStep {
   SeqStepKind kind; ///< 步骤类型

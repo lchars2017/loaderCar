@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "config/eeprom_layout.h"
 #include "hal/hal.h"
 
 namespace cfg {
@@ -32,6 +33,10 @@ struct ConfigData {
   uint16_t version;
   int16_t value[kCount];
 };
+
+// 配置帧必须完整地放在标定块之前
+static_assert(sizeof(ConfigData) <= eeprom_layout::kCalSlotA,
+              "config frame overlaps calibration slots");
 
 ConfigData g_data = {
     CONFIG_VERSION,
@@ -135,13 +140,26 @@ void defaults() {
 }
 
 bool load() {
+  // 先填默认值，旧版本帧里没有的新参数保持默认值。
   ConfigData stored;
-  if (!hal::nvramLoad(&stored, sizeof(stored))) return false;
-  if (stored.version != CONFIG_VERSION) return false;
-  // 逐项检查范围。EEPROM 中的数值合法时才会被采用。
+  stored.version = CONFIG_VERSION;
   for (uint8_t i = 0; i < kCount; ++i) {
     ParamInfo p;
     paramInfo(i, p);
+    stored.value[i] = p.def;
+  }
+  uint16_t stored_len = 0;
+  if (!hal::nvramLoadAtMost(&stored, sizeof(stored), stored_len, eeprom_layout::kConfigAddr)) return false;
+  // 负载至少包含版本号，并且参数个数按 int16 对齐。
+  if (stored_len < sizeof(uint16_t) || ((stored_len - sizeof(uint16_t)) % sizeof(int16_t)) != 0) return false;
+  uint16_t stored_count =
+      static_cast<uint16_t>((stored_len - sizeof(uint16_t)) / sizeof(int16_t));
+  // 来自更新固件的帧不能按当前布局解释；旧版本帧按前缀迁移。
+  if (stored_count > kCount || stored.version > CONFIG_VERSION || stored.version == 0) return false;
+  // 逐项检查范围。EEPROM 中的数值合法时才会被采用。
+  for (uint16_t i = 0; i < stored_count; ++i) {
+    ParamInfo p;
+    paramInfo(static_cast<uint8_t>(i), p);
     if (stored.value[i] < p.lo || stored.value[i] > p.hi) return false;
   }
   memcpy(&g_data, &stored, sizeof(g_data));
@@ -151,9 +169,11 @@ bool load() {
 
 bool save() {
   g_data.version = CONFIG_VERSION;
-  if (!hal::nvramSave(&g_data, sizeof(g_data))) return false;
+  if (!hal::nvramSaveAt(&g_data, sizeof(g_data), eeprom_layout::kConfigAddr)) return false;
   g_dirty = false;
   return true;
 }
+
+bool dirty() { return g_dirty; }
 
 }  // namespace cfg

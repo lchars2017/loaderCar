@@ -172,3 +172,18 @@ TEST(range, measurement_period_is_60ms) {
   CHECK(r.now_ms - t0 >= 60);
   CHECK_EQ(2, r.sensor.triggers);
 }
+
+TEST(range, last_raw_sample_is_exposed) {
+  Rig r({500, -1});
+  CHECK(!r.probe.hasSample());
+
+  CHECK(r.next());
+  CHECK(r.probe.hasSample());
+  CHECK_EQ(static_cast<int>(hal::RangeOk), static_cast<int>(r.probe.lastSample().status));
+  CHECK_EQ(2915, r.probe.lastSample().echo_us);
+
+  // 无回波样本也会被保存，供调试命令查看
+  CHECK(r.next());
+  CHECK_EQ(static_cast<int>(hal::RangeNoEcho), static_cast<int>(r.probe.lastSample().status));
+  CHECK_EQ(0, r.probe.lastSample().echo_us);
+}

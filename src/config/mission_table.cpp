@@ -43,7 +43,7 @@ const uint8_t kTrajToHomeCount = 2;
 const SeqStep kSeqScoop[] = {
     {SeqStepKind::BucketPose, 0, 1, 0, Id::Count},
     {SeqStepKind::BucketPose, 0, 2, 0, Id::Count},
-    {SeqStepKind::Drive, kStepUntilStuck, 0, 120, Id::scoop_speed_mm_s},
+    {SeqStepKind::Drive, kStepUntilStuck | kStepUseCalScoop, 0, 120, Id::scoop_speed_mm_s},
     {SeqStepKind::BucketPose, 0, 3, 0, Id::Count},
     {SeqStepKind::BucketPose, 0, 4, 0, Id::Count},
 };

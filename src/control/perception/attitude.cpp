@@ -6,6 +6,7 @@
 
 #include <math.h>
 
+#include "config/calib.h"
 #include "config/config.h"
 #include "config/config_table.h"
 
@@ -22,12 +23,15 @@ const uint8_t kCalibSamples = 32;
 /** @brief 角速度超过这个值时认为样本不可信（量程是 ±250 °/s，约 4363 mrad/s）。 */
 const int16_t kRateMaxMradS = 4200;
 
-/** @brief 加速度的大小在这个范围之外时，认为受到了线加速度或者冲击，不用它计算倾角（mg）。 */
-const int16_t kAccelMinMg = 850;
-const int16_t kAccelMaxMg = 1150;
-
 /** @brief 加速度低通滤波的系数。 */
 const float kAccelAlpha = 0.05f;
+
+/** @brief 加速度模长在这个范围之外时，认为受到了线加速度或冲击，冻结倾角（mg）。 */
+const float kAccelMinMg = 850.0f;
+const float kAccelMaxMg = 1150.0f;
+
+/** @brief 1 rad 换算成 0.1°。 */
+const float kRadToDeg10 = 572.9578f;
 
 /** @brief 读取陀螺仪绕竖直轴的角速度，换算成「逆时针为正」，单位 mrad/s。 */
 int16_t yawRate(const hal::ImuSample& s) {
@@ -44,7 +48,24 @@ float wrapAnglePi(float angle) {
 
 void AttitudeEstimator::begin() {
   imu_.begin();
-  bias_mrad_s_ = static_cast<int16_t>(cfg::get(cfg::Id::imu_gyro_bias_z_mrad_s));
+  if (cal::valid(cal::Category::ImuGyro)) {
+    bias_mrad_s_ = static_cast<int16_t>(cal::get(cal::Id::imu_gyro_bias_mrad_s));
+  } else {
+    bias_mrad_s_ = static_cast<int16_t>(cfg::get(cfg::Id::imu_gyro_bias_z_mrad_s));
+  }
+}
+
+int16_t AttitudeEstimator::correctedRate(const hal::ImuSample& s) const {
+  float raw = static_cast<float>(yawRate(s));
+  if (cal::valid(cal::Category::ImuGyro)) {
+    float bias = static_cast<float>(cal::get(cal::Id::imu_gyro_bias_mrad_s));
+    float scale = static_cast<float>(cal::get(cal::Id::imu_gyro_scale_pm)) / 1000.0f;
+    float rate = (raw - bias) * scale;
+    if (rate > 32767.0f) rate = 32767.0f;
+    if (rate < -32768.0f) rate = -32768.0f;
+    return static_cast<int16_t>(rate);
+  }
+  return static_cast<int16_t>(raw - bias_mrad_s_);
 }
 
 bool AttitudeEstimator::calibrate() {
@@ -66,10 +87,13 @@ void AttitudeEstimator::update(uint32_t now_ms, float wheel_heading_rad) {
   s.accel_mg[0] = s.accel_mg[1] = 0;
   s.accel_mg[2] = 1000;
   s.t_us = 0;
-  if (imu_.read(s)) {
+  bool read_ok = imu_.read(s);
+  if (read_ok) {
     fail_count_ = 0;
     last_ok_ms_ = now_ms;
-    attitude_.rate_mrad_s = static_cast<int16_t>(yawRate(s) - bias_mrad_s_);
+    last_sample_ = s;
+    has_sample_ = true;
+    attitude_.rate_mrad_s = correctedRate(s);
   } else {
     if (fail_count_ < kFailLimit) ++fail_count_;
     attitude_.rate_mrad_s = 0;
@@ -80,15 +104,29 @@ void AttitudeEstimator::update(uint32_t now_ms, float wheel_heading_rad) {
     attitude_.rate_mrad_s = 0;
   }
 
-  // 加速度低通滤波。传感器失效时保持上一次的值。
-  if (fail_count_ < kFailLimit) {
+  // 加速度模长明显偏离 1 g 时说明正在加减速或受到冲击，冻结倾角，避免误判坡道。
+  // 用原始样本判断，避免低通滤波把冲击平滑掉之后又更新倾角。
+  float raw_norm = sqrtf(static_cast<float>(s.accel_mg[0]) * s.accel_mg[0] +
+                        static_cast<float>(s.accel_mg[1]) * s.accel_mg[1] +
+                        static_cast<float>(s.accel_mg[2]) * s.accel_mg[2]);
+  bool accel_ok = read_ok && raw_norm >= kAccelMinMg && raw_norm <= kAccelMaxMg;
+  // 加速度低通滤波。传感器失效或受到冲击时保持上一次的值。
+  if (accel_ok) {
     accel_x_mg_ += kAccelAlpha * (static_cast<float>(s.accel_mg[0]) - accel_x_mg_);
     accel_y_mg_ += kAccelAlpha * (static_cast<float>(s.accel_mg[1]) - accel_y_mg_);
     accel_z_mg_ += kAccelAlpha * (static_cast<float>(s.accel_mg[2]) - accel_z_mg_);
   }
   // 芯片的 x 轴指向车头、z 轴向上时：车头上仰，重力在 x 轴上的分量为负
-  attitude_.pitch_deg10 = static_cast<int16_t>(atan2f(-accel_x_mg_, accel_z_mg_) * 572.9578f);
-  attitude_.roll_deg10 = static_cast<int16_t>(atan2f(accel_y_mg_, accel_z_mg_) * 572.9578f);
+  if (accel_ok) {
+    float pitch = atan2f(-accel_x_mg_, accel_z_mg_) * kRadToDeg10;
+    float roll = atan2f(accel_y_mg_, accel_z_mg_) * kRadToDeg10;
+    if (cal::valid(cal::Category::ImuLevel)) {
+      pitch -= static_cast<float>(cal::get(cal::Id::imu_pitch_zero_deg10));
+      roll -= static_cast<float>(cal::get(cal::Id::imu_roll_zero_deg10));
+    }
+    attitude_.pitch_deg10 = static_cast<int16_t>(pitch);
+    attitude_.roll_deg10 = static_cast<int16_t>(roll);
+  }
   int32_t ramp = cfg::get(cfg::Id::ramp_pitch_deg10);
   attitude_.on_ramp = attitude_.pitch_deg10 >= ramp || attitude_.pitch_deg10 <= -ramp;
 

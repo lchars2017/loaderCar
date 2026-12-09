@@ -50,7 +50,12 @@ void setup() {
   // 编码器的引脚变化中断要在上电初始化之前打开，这样第一个计数就不会丢失
   left_encoder.begin();
   right_encoder.begin();
-  system.init(millis());
+
+  // 启动模式跳线：上电只读一次。低电平（跳线短地）= 运行模式，悬空（内部上拉）= 调试模式。
+  hal::pinConfig(PIN_BOOT_MODE, hal::PinInputPullup);
+  const bool run_mode = !hal::pinRead(PIN_BOOT_MODE);
+
+  system.init(millis(), run_mode);
 }
 
 /**

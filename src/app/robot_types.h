@@ -35,6 +35,24 @@ enum class ErrorCode : uint8_t {
 /** @brief 指令源。同一时刻只有一个指令源拥有控制权。 */
 enum class CmdSource : uint8_t { Mission = 0, Console, External };
 
+/** @brief 标定块的操作类型。arg 的含义见各枚举值的说明。 */
+enum class CalOp : uint8_t {
+  Set,         ///< arg[1] 标定项编号，arg[2] 数值
+  Save,        ///< 保存标定块
+  Reset,       ///< arg[1] 要清除的类别掩码
+  RangeStart,  ///< 开始一轮超声标定
+  RangePoint,  ///< arg[1] 卷尺距离 mm，arg[2] 相对角 0.1°
+  RangeSolve,  ///< 用已采集的样本反演超声几何
+  ImuLevel,    ///< 采集水平静止样本
+  ArmMark,     ///< arg[1] 关节 0..3，arg[2] 物理角 0.1°
+  ArmSolve,    ///< arg[1] 关节 0..3
+  PoseMark,    ///< arg[1] 姿态编号，arg[2] 关节 0..3
+  PoseSave,    ///< arg[1] 姿态编号
+  ArmGround,   ///< 把当前姿态记录为 ScoopDown
+  ScoopSet,    ///< arg[1] 铲取前进距离 mm
+  Abort,       ///< 中止当前采样会话
+};
+
 /** @brief 指令类型。arg 的含义见各枚举值的说明。 */
 enum class CmdType : uint8_t {
   StartMission,     ///< 启动任务
@@ -51,8 +69,11 @@ enum class CmdType : uint8_t {
   RunSequence,      ///< 单独执行动作序列：arg[0] 为 SequenceId
   SetParam,         ///< arg[0] 配置项编号，arg[1] 数值
   SaveParams,       ///< 保存配置
-  SetMotorOutput,   ///< 手动调试：arg[0]、arg[1] 左右电机的输出（千分比）
-  CalibrateImu,    // 重新校准陀螺仪零偏：小车必须静止
+  SetMotorOutput,   ///< 手动调试：arg[0]、arg[1] 左右电机的输出（千分比），arg[2] 超时 ms（0 表示默认）
+  CalibrateImu,     ///< 重新校准陀螺仪零偏：小车必须静止
+  SetServoPulse,    ///< 调试：arg[0] 关节 0..3，arg[1] 脉宽 µs，arg[2] 超时 ms（0 表示默认）
+  ResetParams,      ///< 全部参数恢复默认值：只改 RAM，不写 EEPROM
+  Calibrate,        ///< 标定块操作：arg[0] 为 CalOp，后续参数由操作类型决定
 };
 
 /** @brief 在 BucketMoveCustom 中表示保持该关节的当前角度。 */
@@ -141,8 +162,16 @@ struct RobotStatus {
   int16_t target_v_mm_s;   ///< 指令车速
   Pose pose;               ///< 推算的位姿
 
-  RangeReading range;      ///< 低通滤波后的距离
-  RangeReading range_raw;  ///< 中值滤波后的距离
+  RangeReading range;      ///< 左路低通滤波后的距离
+  RangeReading range_raw;  ///< 左路中值滤波后的距离
+  hal::RangeSample range_sample;       ///< 左路最近一次原始回波样本
+  bool range_sample_valid;             ///< 左路是否收到过原始样本
+  uint8_t range_no_echo_count;         ///< 左路连续无回波次数
+  uint32_t range_samples;              ///< 左路已处理样本总数
+  hal::RangeSample range_sample_right; ///< 右路最近一次原始回波样本
+  bool range_sample_right_valid;       ///< 右路是否收到过原始样本
+  uint8_t range_no_echo_right;         ///< 右路连续无回波次数
+  uint32_t range_samples_right;        ///< 右路已处理样本总数
   bool sensor_healthy;     ///< 两路超声波都没有连续无回波
   RangeReading range_right;  ///< 右路低通滤波后的距离（range 是左路的）
   uint16_t range_mean_mm;    ///< 两路的平均距离，mm
@@ -154,6 +183,13 @@ struct RobotStatus {
   bool imu_healthy;          ///< 姿态传感器工作正常
   bool heading_from_imu;     ///< 航向角当前来自陀螺仪（否则来自编码器）
   bool on_ramp;              ///< 认为正在坡道上
+  uint16_t calib_mask;       ///< 已标定类别掩码，见 cal::Category
+  bool calib_dirty;          ///< 标定块有未保存的修改
+  uint8_t calib_session;     ///< 当前标定会话，见 CalSession
+  uint8_t calib_points;      ///< 超声标定已采集的样本点数
+  uint8_t calib_progress;    ///< 当前采样进度，0～100
+  int16_t arm_tip_x_mm;      ///< 铲斗尖端标称前伸量，mm
+  int16_t arm_tip_z_mm;      ///< 铲斗尖端标称离地高度，mm
 
   MoveStatus move;
   BucketStatus bucket;

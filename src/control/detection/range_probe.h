@@ -91,6 +91,19 @@ class RangeProbe {
   uint32_t sampleCount() const { return sample_count_; }
 
   /**
+   * @brief 读取最近一次原始测距样本。
+   * @return 原始样本，包括无效和无回波的样本。
+   * @note 只在 hasSample() 为 true 时有效。
+   */
+  hal::RangeSample lastSample() const { return last_sample_; }
+
+  /**
+   * @brief 判断是否已经收到过测距样本。
+   * @return 收到过样本时返回 true。
+   */
+  bool hasSample() const { return has_sample_; }
+
+  /**
    * @brief 把回波脉宽换算成距离。
    * @param[in] echo_us 回波脉宽，单位 µs。
    * @return 距离，单位 mm。
@@ -141,4 +154,6 @@ class RangeProbe {
   RangeQuality quality_ = RangeQuality::Stale;
   uint8_t no_echo_count_ = 0;
   uint32_t sample_count_ = 0;
+  hal::RangeSample last_sample_ = {0, 0, 0}; ///< 最近一次原始样本
+  bool has_sample_ = false;                  ///< 已经收到过原始样本
 };

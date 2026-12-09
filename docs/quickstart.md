@@ -113,15 +113,18 @@ main():
 1. **全局设备对象**：`L298nMotor` × 2、`ServoPwm` × 4、`HcSr04Range` × 2（左前、右前）、`Mpu6050`、`WheelEncoder` × 2、`HardwareSerialPort`。它们在 `main()` 之前完成构造（或被编译器折叠成 `.data` 的静态初值），构造函数只保存引脚号，不操作硬件。
 2. 用这些对象拼出 `HalDevices` 聚合体。
 3. `static RobotSystem system(devices);`：`RobotSystem` 对象很大，放在函数内静态区，第一次进入 `setup()` 时构造。
-4. 先打开编码器中断，再初始化整车：
+4. 先打开编码器中断，再读取启动模式跳线，最后初始化整车：
 
 ```cpp
 left_encoder.begin();
 right_encoder.begin();
-system.init(millis());
+hal::pinConfig(PIN_BOOT_MODE, hal::PinInputPullup);
+const bool run_mode = !hal::pinRead(PIN_BOOT_MODE);  // 低电平 = 运行模式
+system.init(millis(), run_mode);
 ```
 
-先 `begin()` 编码器是为了不丢第一个计数。
+先 `begin()` 编码器是为了不丢第一个计数。`PIN_BOOT_MODE` 只在 `setup()` 里读一次并锁存，
+之后运行中不再改变，见 [config_table.h](../src/config/config_table.h)。
 
 ### 3.3 `RobotSystem` 的构造和 `init()`
 
@@ -144,10 +147,11 @@ system.init(millis());
 3. 两个里程计、`PoseEstimator` 和 `HeadingFusionOdometry` 清零；
 4. `applyConfig()`：把轮距、最大速度、加减速度、电机死区/增益、编码器每计数距离写入各模块；
 5. 配置 LED 和启动信号引脚；
-6. `api_.begin()`、`serial_->begin(DEBUG_BAUD)`、`console_.begin()`；
-7. 装了 IMU 时校准陀螺仪零偏：`attitude_.calibrate()` 连读几十个样本，约 100 ms。**上电时小车必须静止**，否则零偏会被算错；
-8. 向 `osa` 登记 6 个周期任务；
-9. 打开 2 s 看门狗（`WATCHDOG_ENABLE` 为 1 时）。
+6. `api_.begin()`，并按启动模式配置：`setRunMode(run_mode, auto_start)`（运行模式且上电复位时自动启动任务）；
+7. `serial_->begin(DEBUG_BAUD)`、`console_.begin()`（打印 `mode=run` / `mode=debug`）；
+8. 装了 IMU 时校准陀螺仪零偏：`attitude_.calibrate()` 连读几十个样本，约 100 ms。**上电时小车必须静止**，否则零偏会被算错；
+9. 向 `osa` 登记 6 个周期任务；
+10. 打开 2 s 看门狗（`WATCHDOG_ENABLE` 为 1 时）。
 
 登记的任务：
 
@@ -335,17 +339,28 @@ Flash: 41314 bytes / 253952 bytes (16.3%)
 |---|---|
 | `start` / `stop` / `halt` / `reset` | 启动任务 / 减速停车 / 急停 / 复位故障 |
 | `state` | 查询当前状态和错误码 |
-| `motor <左> <右>` | 手动设置电机输出（千分比），500 ms 内没有新指令自动停车 |
+| `info` | 固件版本、运行时间、空闲 RAM、复位原因 |
+| `motor <左> <右> [ms]` | 手动设置电机输出（千分比），超时自动停车 |
 | `move straight <距离mm> <速度mm/s>` | 直线行驶，距离为负数表示后退 |
 | `move turn <角度0.1°> <角速度°/s>` | 原地转向 |
-| `joint <编号> <角度0.1°>` | 调节单个关节 |
-| `pose <编号>` | 转到预设姿态 |
+| `move arc <角度0.1°> <半径mm> <速度mm/s>` | 圆弧行驶 |
+| `move openloop <车速> <角速度> [ms]` | 开环速度控制，超时自动停车 |
+| `joint <编号> <角度0.1°>` / `pose <编号>` / `hold` | 调节关节 / 转到预设姿态 / 保持 |
+| `pulse <关节> <脉宽µs> [ms]` | 直接写舵机原始脉宽，超时解除 |
+| `enc` / `range` | 编码器原始计数 / 两路超声波原始回波 |
+| `pin get <n>` / `pin set <n> <0\|1> [ms]` / `pin mode <n> in\|up\|out` | GPIO 读写，输出超时恢复输入 |
 | `seq scoop` / `seq dump` | 单独执行铲取 / 卸货序列 |
-| `params` | 逐行列出配置项 |
-| `get <配置项>` / `set <配置项> <值>` / `save` | 读取 / 修改 / 保存配置 |
+| `params [前缀]` / `param <配置项>` | 列出配置项 / 查看范围和默认值 |
+| `get <配置项>` / `set <配置项> <值>` / `defaults` / `save` | 读取 / 修改 / 恢复默认 / 保存配置 |
+| `cal status` / `cal get` / `cal set` / `cal save` | 标定块状态、读取、写入和保存 |
+| `cal range ...` / `cal imu level` / `cal arm ...` | 超声、IMU、工作臂的半自动标定，见 [calibration.md](calibration.md) |
+| `calib` | 重新校准陀螺仪零偏（小车必须静止） |
 | `log on` / `log bin` / `log off` | 文字遥测 / 二进制遥测 / 关闭 |
 | `tasks` | 查看各周期任务的执行时间 |
 | `help` | 帮助 |
+
+串口 Shell 默认带 `loaderCar> ` 提示符、字符回显、退格、命令历史和上下键召回。只读命令随时可用；
+`motor`、`pulse`、`move openloop`、`pin` 等直接操作外设的写入命令只在待命、空闲时允许，并带超时。
 
 ## 6. 链接脚本与初始化过程
 
@@ -472,8 +487,9 @@ __bss_end           0x800EC8
 2. **配置默认值多为占位值**：轮距、电机死区/增益、舵机限位、预设姿态、目标距离等标有“标定”或“待硬件确认”的参数，需要实测后通过串口 `set` / `save` 写入 EEPROM。[config/robot_params.h](../config/robot_params.h) 中标「待实测」的机构尺寸同理，改完要重新编译。
 3. **看门狗**：`WATCHDOG_ENABLE = 1`。旧版 Mega 2560 的引导程序如果复位后不关闭看门狗，会造成反复重启；确认板子支持看门狗复位（例如 Optiboot）后再启用，否则先改为 0。
 4. **启动信号和电池检测默认关闭**：`PIN_START_SIGNAL` 和 `PIN_BATTERY_SENSE` 都是 -1，表示没有对应硬件，目前只能用串口的 `start` 命令启动任务，也没有低电压保护。接上实物后改这两个宏并重新编译。
-5. **上电自检需要两路超声波和 IMU 同时正常**：`SELF_CHECK` 要等到两路超声波各来一个新的有效样本、并且 `imu_healthy` 为真才进入 `STANDBY`，否则超时进 `FAULT`。台面上调试时注意传感器的朝向和距离。
-6. **工作臂没有角度反馈**：舵机不带位置回读，「到位」的判据是插补时间结束，实际角度取决于舵机负载和脉宽标定。限位和预设姿态是纯开环的，卡住或堵转不会被检测到，标定时要留余量。
+5. **启动模式跳线**：`PIN_BOOT_MODE = 4`（D4），上电读一次。悬空（内部上拉）= 调试模式，等串口命令；用跳线帽短接到 GND = 运行模式，自检完成后自动开始比赛流程，串口只能安全停车和复位。运行模式只在「上电复位」时自动启动，看门狗/欠压复位后回到待命。
+6. **上电自检需要两路超声波和 IMU 同时正常**：`SELF_CHECK` 要等到两路超声波各来一个新的有效样本、并且 `imu_healthy` 为真才进入 `STANDBY`，否则超时进 `FAULT`。台面上调试时注意传感器的朝向和距离。
+7. **工作臂没有角度反馈**：舵机不带位置回读，「到位」的判据是插补时间结束，实际角度取决于舵机负载和脉宽标定。限位和预设姿态是纯开环的，卡住或堵转不会被检测到，标定时要留余量。
 
 ## 8. 建议阅读顺序
 
