@@ -19,6 +19,8 @@ const int16_t kTravelPoseTol = 30;  // 认为工作臂处于行驶姿态的容�
 const uint16_t kSlowScale = 500;    // 防撞减速时的速度上限（千分比）
 const uint8_t kObstacleConfirm = 2;  // 最近连续这么多个样本都太近时紧急停车
 const uint16_t kImuLostScale = 500;  // 姿态传感器失效后的速度上限（千分比）
+const int32_t kAlignOmegaLimit = 500;   // 对平测试：角速度上限（mrad/s）
+const uint32_t kAlignTimeoutMs = 5000;  // 对平测试：对平阶段的最长时间，超时中止不前进
 
 /**
  * @brief 把指令结果标记为拒绝。
@@ -205,9 +207,10 @@ bool RobotApi::debugWritesAllowed() const {
 void RobotApi::cancelDebugOutput() {
   if (debug_mode_ == DebugMode::MotorOutput) {
     base_.setRawOutput(0, 0);
-  } else if (debug_mode_ == DebugMode::OpenLoop) {
+  } else if (debug_mode_ == DebugMode::OpenLoop || debug_mode_ == DebugMode::AlignTest) {
     mobility_.halt();
   }
+  align_drive_started_ = false;
   debug_mode_ = DebugMode::None;
   bucket_.cancelDebug();
 }
@@ -217,8 +220,9 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
 
   // 普通命令开始前取消调试输出，避免原始电机输出绕过底层的速度和姿态互锁。
   // 调试命令和标定命令自己会覆盖输出，不需要先取消。
-  if (cmd.type != CmdType::SetMotorOutput && cmd.type != CmdType::DriveOpenLoop &&
-      cmd.type != CmdType::SetServoPulse && cmd.type != CmdType::Calibrate) {
+  if (cmd.type != CmdType::SetMotorOutput && cmd.type != CmdType::SetWheelOutput &&
+      cmd.type != CmdType::DriveOpenLoop && cmd.type != CmdType::SetServoPulse &&
+      cmd.type != CmdType::Calibrate) {
     cancelDebugOutput();
   }
 
@@ -283,6 +287,20 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
         return false;
       }
       return accept(result);
+
+    case CmdType::AlignTest: {
+      // 对平测试：先原地转到与墙面垂直，再前进一段距离。只在待命、空闲时由控制台启动。
+      if (!debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      align_dist_mm_ = cmd.arg[0] > 0 ? cmd.arg[0] : 200;
+      align_speed_mm_s_ = cmd.arg[1] > 0 ? static_cast<uint16_t>(cmd.arg[1]) : 100;
+      align_drive_started_ = false;
+      align_deadline_ms_ = now_ms_ + kAlignTimeoutMs;
+      debug_mode_ = DebugMode::AlignTest;
+      return accept(result);
+    }
 
     // ---- 工作臂 ----
     case CmdType::BucketMoveTo:
@@ -393,6 +411,31 @@ bool RobotApi::dispatch(const Command& cmd, CommandResult& result) {
       bucket_.cancelDebug();
       mobility_.halt();
       base_.setRawOutput(static_cast<int16_t>(cmd.arg[0]), static_cast<int16_t>(cmd.arg[1]));
+      int32_t timeout = cmd.arg[2] > 0 ? cmd.arg[2] : cfg::get(cfg::Id::manual_timeout_ms);
+      if (timeout < 100) timeout = 100;
+      if (timeout > 5000) timeout = 5000;
+      debug_mode_ = DebugMode::MotorOutput;
+      debug_until_ms_ = now_ms_ + static_cast<uint32_t>(timeout);
+      return accept(result);
+    }
+
+    case CmdType::SetWheelOutput: {
+      // 单轮调试：只允许控制台，在待命、空闲时执行
+      if (cmd.source != CmdSource::Console) {
+        reject(result, RejectReason::NotOwner);
+        return false;
+      }
+      if (!debugWritesAllowed()) {
+        reject(result, RejectReason::BadState);
+        return false;
+      }
+      bucket_.cancelDebug();
+      mobility_.halt();
+      if (!base_.setWheelOutput(static_cast<uint8_t>(cmd.arg[0]),
+                                static_cast<int16_t>(cmd.arg[1]))) {
+        reject(result, RejectReason::BadArgument);
+        return false;
+      }
       int32_t timeout = cmd.arg[2] > 0 ? cmd.arg[2] : cfg::get(cfg::Id::manual_timeout_ms);
       if (timeout < 100) timeout = 100;
       if (timeout > 5000) timeout = 5000;
@@ -683,6 +726,44 @@ void RobotApi::update(uint32_t now_ms) {
   }
   last_landmark_ = landmark;
 
+  // ---- 对平测试：先原地转到与墙面垂直，再前进 ----
+  // 串口 `align` 命令启动，只在待命状态运行。用比例控制做角度闭环：ω = kp × 相对角，
+  // 随角度减小而减小，避免用滞后的角度做全量一次性修正造成左右大幅震荡。相对角为正表示
+  // 右路更远（车头顺时针偏转），正 ω 表示逆时针，两者同号相消。对平阶段超时未对准则中止，不前进。
+  if (debug_mode_ == DebugMode::AlignTest) {
+    if (!align_drive_started_) {
+      // 对平超时：没有对准，直接结束，不前进后退
+      if (static_cast<int32_t>(now_ms - align_deadline_ms_) >= 0) {
+        mobility_.stop();
+        debug_mode_ = DebugMode::None;
+        align_drive_started_ = false;
+      } else if (stereo_.angleValid()) {
+        int16_t angle = stereo_.angleDeg10();
+        int16_t deadband = static_cast<int16_t>(cfg::get(cfg::Id::align_angle_deadband_deg10));
+        if (angle > deadband || angle < -deadband) {
+          int32_t kp = cfg::get(cfg::Id::align_angle_kp_1_s);
+          int32_t omega = kp * angle * 1745 / 1000;
+          if (omega > kAlignOmegaLimit) omega = kAlignOmegaLimit;
+          if (omega < -kAlignOmegaLimit) omega = -kAlignOmegaLimit;
+          mobility_.driveOpenLoop(0, static_cast<int16_t>(omega));
+        } else {
+          // 已对平：停转并前进
+          mobility_.stop();
+          align_drive_started_ = true;
+          newMotion();
+          mobility_.driveStraight(align_dist_mm_, align_speed_mm_s_);
+        }
+      } else {
+        // 角度暂时无效（例如转角太大波束扫过没墙的方向）：停转，等下一周期再判断
+        mobility_.stop();
+      }
+    } else if (mobility_.status() == MoveStatus::Done) {
+      mobility_.stop();
+      debug_mode_ = DebugMode::None;
+      align_drive_started_ = false;
+    }
+  }
+
   // ---- 任务流程 ----
   // 轨迹段表中的 ToRange 段用「到达墙面」作为结束条件
   // 当前轨迹段不是 ToRange 段时 wallTarget() 返回 cfg::Id::Count，cfg::get 对它返回 0，
@@ -747,7 +828,8 @@ void RobotApi::updateSafety(uint32_t now_ms) {
   if (osa::eventOverflow()) raiseFault(ErrorCode::EventOverflow);
 
   // 调试输出超时：电机直接输出归零，开环行驶立即停车
-  if (debug_mode_ != DebugMode::None && static_cast<int32_t>(now_ms - debug_until_ms_) >= 0) {
+  if (debug_mode_ != DebugMode::None && debug_mode_ != DebugMode::AlignTest &&
+      static_cast<int32_t>(now_ms - debug_until_ms_) >= 0) {
     if (debug_mode_ == DebugMode::MotorOutput) {
       base_.setRawOutput(0, 0);
     } else {

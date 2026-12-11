@@ -9,13 +9,13 @@ Arduino Mega 2560 上的自主铲斗小车固件：沿指定轨迹行驶，用�
 | 部分 | 型号 |
 |---|---|
 | 主控 | Arduino Mega 2560（ATmega2560，16 MHz，256 KB Flash / 8 KB SRAM） |
-| 行走 | JGB37-520 编码器电机 ×4，左侧两路、右侧两路分别并联，L298N 双 H 桥驱动 |
+| 行走 | MG310 霍尔编码器电机 ×4，TB6612 四路电机驱动模块 ×1（每路一个电机） |
 | 工作臂 | DS3218MG 舵机 ×4：大臂、小臂、铲斗翻转、铲斗旋转 |
 | 测距 | HC-SR04 ×2，左前 / 右前各一个，两路交替触发 |
 | 姿态 | MPU6050（I2C）：陀螺仪做航向，加速度计只取重力方向 |
 | 供电 | 7.4 V 锂电池；LM2596S 降到 6 V 单独给舵机供电 |
 
-接线细节见 [docs/hardware.md](docs/hardware.md)；代码中的引脚常量从 [src/config/config_table.h:130](src/config/config_table.h#L130) 开始。注意 D26～D37 和 A0～A7 没有中断功能，编码器和超声波 Echo 不能接在这些脚上。
+接线细节见 [docs/hardware.md](docs/hardware.md)；代码中的引脚常量从 [src/config/config_table.h:127](src/config/config_table.h#L127) 开始。注意 D26～D37 和 A0～A7 没有中断功能，编码器和超声波 Echo 不能接在这些脚上。
 
 ## 快速开始
 
@@ -90,7 +90,7 @@ src/
 ├─ main.cpp              唯一装配具体硬件的地方
 ├─ hal/                  硬件抽象层（唯一允许包含 Arduino.h 的层）
 │  ├─ hal.h              上层可用的全部抽象接口
-│  ├─ dev/               L298N、舵机、HC-SR04、编码器、串口驱动
+│  ├─ dev/               TB6612、舵机、HC-SR04、编码器、串口驱动
 │  └─ mcu/               millis/micros、GPIO、看门狗、EEPROM、Flash
 ├─ control/              与硬件无关的算法
 │  ├─ mobility/          底盘差速运动学、移动指令、里程计

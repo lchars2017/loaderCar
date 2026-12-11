@@ -70,10 +70,12 @@ enum class CmdType : uint8_t {
   SetParam,         ///< arg[0] 配置项编号，arg[1] 数值
   SaveParams,       ///< 保存配置
   SetMotorOutput,   ///< 手动调试：arg[0]、arg[1] 左右电机的输出（千分比），arg[2] 超时 ms（0 表示默认）
+  SetWheelOutput,   ///< 手动调试：arg[0] 轮子编号 0..3（0 左前、1 右前、2 左后、3 右后），arg[1] 输出（千分比），arg[2] 超时 ms（0 表示默认）
   CalibrateImu,     ///< 重新校准陀螺仪零偏：小车必须静止
   SetServoPulse,    ///< 调试：arg[0] 关节 0..3，arg[1] 脉宽 µs，arg[2] 超时 ms（0 表示默认）
   ResetParams,      ///< 全部参数恢复默认值：只改 RAM，不写 EEPROM
   Calibrate,        ///< 标定块操作：arg[0] 为 CalOp，后续参数由操作类型决定
+  AlignTest,        ///< 对平测试：先原地转到与墙面垂直，再前进 arg[0] mm（速度 arg[1] mm/s）
 };
 
 /** @brief 在 BucketMoveCustom 中表示保持该关节的当前角度。 */

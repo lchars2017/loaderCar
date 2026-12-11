@@ -125,19 +125,48 @@
 
 // ---------------------------------------------------------------------------
 // 硬件 IO：编译期常量，修改后需要重新编译和下载。
-// 当前值按 docs/hardware.md 填写，硬件文档定稿后同步修改。
+// 当前按 CLAUDE.md 的「四轮 TB6612 驱动方案（定稿）」填写，与 docs/hardware.md 同步。
+//
+// 行走电机：一块 TB6612 四路驱动模块（板上两片 TB6612FNG），每路只带 1 个电机
 // ---------------------------------------------------------------------------
-// 左侧电机（L298N A 通道）
-#define PIN_MOTOR_L_EN 5    // Timer3 PWM
-#define PIN_MOTOR_L_IN1 8
-#define PIN_MOTOR_L_IN2 9
-#define MOTOR_L_INVERT 0    // 上车验证后确定：1 表示电机接线方向相反
+// 通道 1～4 分别对应左前、右前、左后、右后轮。每路 3 根控制线：PWM 调速，
+// IN1、IN2 控制方向；STBY 是整块模块的使能，高电平工作、低电平待机。
+//
+// PWM 端占 D5（Timer3）和 D6～D8（Timer4），避开 Timer0（millis）和 Timer5（Servo 库），
+// 也不碰 Servo 库占用的 D44～D46。方向端用 D26～D33：这组引脚没有中断功能，
+// 做普通数字输出正合适，把有中断的引脚留给编码器和超声波。STBY 接 D34。
+//
+// INVERT 为 1 表示该轮接线方向与「前进」相反，输出取反。四个轮子各自独立配置，
+// 上车后发现某个轮子转反了，只改它自己这一项，不用拆线。
 
-// 右侧电机（L298N B 通道）
-#define PIN_MOTOR_R_EN 6    // Timer4 PWM
-#define PIN_MOTOR_R_IN1 10
-#define PIN_MOTOR_R_IN2 11
-#define MOTOR_R_INVERT 0
+// Motor A（J4）：左前轮
+#define PIN_MOTOR_LF_PWM 5   // Timer3 PWM（OC3A）
+#define PIN_MOTOR_LF_IN1 26  // AIN1
+#define PIN_MOTOR_LF_IN2 27  // AIN2
+#define MOTOR_LF_INVERT 0
+
+// Motor B（J4）：右前轮
+#define PIN_MOTOR_RF_PWM 6   // Timer4 PWM（OC4A）
+#define PIN_MOTOR_RF_IN1 28  // BIN1
+#define PIN_MOTOR_RF_IN2 29  // BIN2
+#define MOTOR_RF_INVERT 0
+
+// Motor C（J6）：左后轮
+#define PIN_MOTOR_LR_PWM 7   // Timer4 PWM（OC4B）
+#define PIN_MOTOR_LR_IN1 30  // CIN1
+#define PIN_MOTOR_LR_IN2 31  // CIN2
+#define MOTOR_LR_INVERT 0
+
+// Motor D（J6）：右后轮
+#define PIN_MOTOR_RR_PWM 8   // Timer4 PWM（OC4C）
+#define PIN_MOTOR_RR_IN1 32  // DIN1
+#define PIN_MOTOR_RR_IN2 33  // DIN2
+#define MOTOR_RR_INVERT 0
+
+// 整块模块的 STBY 使能（板内已把两片 TB6612 的 STBY 并在一起，从 J4 引出）。
+// TB6612 没有 L298N 的 ENA/ENB 跳线帽：PWM 引脚直接接主控，任何占空比都能调速；
+// STBY 为高时通道工作，为低时整块模块待机、电机自由滑行。上电时由驱动把它拉高。
+#define PIN_MOTOR_STBY 34
 
 // 舵机信号线：大臂、小臂、铲斗上下、铲斗旋转
 #define PIN_SERVO_BOOM 22
@@ -171,6 +200,13 @@
 #define ENC_LF_INVERT 0
 #define ENC_RF_INVERT 0
 
+// 编码器是否已经接线。
+//   0 = 没接（电机带编码器，但线还没接上）→ 里程计改用「按指令速度推算」（TimeOdometry）。
+//   1 = 已接 → 用编码器计数推算（EncoderOdometry）。
+// 注意：编码器没接却设成 1 时，计数永远是 0，位姿不会前进，`move straight` 之类的
+// 按距离行驶会因为「走不到位」一直等到超时。接好线之后再把这里改成 1。
+#define ENC_INSTALLED 0
+
 // 两路前向超声波（HC-SR04 类）：#1 在左前，#2 在右前，安装位置见 robot::RangeMount。
 // Echo 必须接有引脚变化中断或外部中断的引脚（A8、A9 属于 PCINT2 组）。
 #define PIN_RANGE_TRIG A0    // 超声波 #1（左前）Trig
@@ -178,7 +214,8 @@
 #define PIN_RANGE2_TRIG A1   // 超声波 #2（右前）Trig
 #define PIN_RANGE2_ECHO A9   // 超声波 #2（右前）Echo
 
-// MPU6050 姿态传感器，I2C 接口。AD0 接地时地址是 0x68
+// MPU 六轴姿态传感器，I2C 接口。AD0 接地时地址是 0x68，AD0 接 VCC 时是 0x69。
+// 实物实测：0x68 有应答（WHO_AM_I=0x70，是 MPU-6500），0x69 无应答。
 #define PIN_IMU_SDA 20       // D20
 #define PIN_IMU_SCL 21       // D21
 #define IMU_I2C_ADDR 0x68

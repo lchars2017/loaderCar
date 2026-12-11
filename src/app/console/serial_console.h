@@ -9,6 +9,7 @@
  *   info                                固件版本、运行时间、空闲 RAM、复位原因
  *   tasks                               各个周期任务的执行时间
  *   motor <左> <右> [ms]                手动电机输出（千分比），超时自动停车
+ *   wheel <轮子> <千分比> [ms]          单轮调试（lf/rf/lr/rr 或 0..3）
  *   move straight <距离mm> <速度mm/s>
  *   move turn <角度0.1°> <角速度°/s>
  *   move arc <角度0.1°> <半径mm> <速度mm/s>
@@ -102,8 +103,8 @@ class SerialConsole {
   static const uint8_t kBinaryPayload = 31; ///< 二进制遥测的数据长度
   static const uint8_t kBinaryFrame = kBinaryPayload + 4; ///< 二进制遥测的整帧长度
   static const uint8_t kBinaryEventFrame = 7; ///< 二进制事件帧的整帧长度
-  static const uint8_t kStateLines = 6;       ///< state 命令输出的行数
-  static const uint8_t kHelpLines = 16;       ///< help 命令输出的行数
+  static const uint8_t kStateLines = 7;       ///< state 命令输出的行数
+  static const uint8_t kHelpLines = 18;       ///< help 命令输出的行数
   static const uint8_t kRangeLines = 6;       ///< range 命令输出的行数
   static const uint8_t kInfoLines = 4;        ///< info 命令输出的行数
   static const uint8_t kCalLines = 6;         ///< cal status 命令输出的行数

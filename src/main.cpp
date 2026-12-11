@@ -12,8 +12,20 @@
 #include "osa/osa.h"
 
 // ---- 设备 ----
-static L298nMotor left_motor(PIN_MOTOR_L_EN, PIN_MOTOR_L_IN1, PIN_MOTOR_L_IN2, MOTOR_L_INVERT != 0);
-static L298nMotor right_motor(PIN_MOTOR_R_EN, PIN_MOTOR_R_IN1, PIN_MOTOR_R_IN2, MOTOR_R_INVERT != 0);
+// 底盘：一块 TB6612 四路驱动模块，四路分别带左前、右前、左后、右后轮。
+// 每路 PWM 调速、两根方向线；四个通道共用同一个 STBY 使能引脚。
+static Tb6612Motor motor_lf(PIN_MOTOR_LF_PWM, PIN_MOTOR_LF_IN1, PIN_MOTOR_LF_IN2,
+                            PIN_MOTOR_STBY, MOTOR_LF_INVERT != 0);
+static Tb6612Motor motor_rf(PIN_MOTOR_RF_PWM, PIN_MOTOR_RF_IN1, PIN_MOTOR_RF_IN2,
+                            PIN_MOTOR_STBY, MOTOR_RF_INVERT != 0);
+static Tb6612Motor motor_lr(PIN_MOTOR_LR_PWM, PIN_MOTOR_LR_IN1, PIN_MOTOR_LR_IN2,
+                            PIN_MOTOR_STBY, MOTOR_LR_INVERT != 0);
+static Tb6612Motor motor_rr(PIN_MOTOR_RR_PWM, PIN_MOTOR_RR_IN1, PIN_MOTOR_RR_IN2,
+                            PIN_MOTOR_STBY, MOTOR_RR_INVERT != 0);
+
+// 底盘按左右差速控制：左侧输出同时给左前和左后，右侧输出同时给右前和右后
+static MotorPair left_motor(motor_lf, motor_lr);
+static MotorPair right_motor(motor_rf, motor_rr);
 
 // 舵机按关节编号排列：大臂、小臂、铲斗上下、铲斗旋转
 static ServoPwm servo_boom(PIN_SERVO_BOOM, SERVO_PULSE_MIN_US_0, SERVO_PULSE_MAX_US_0);
@@ -28,9 +40,13 @@ static HcSr04Range range_sensor2(PIN_RANGE2_TRIG, PIN_RANGE2_ECHO);  // 超声�
 // MPU6050 姿态传感器，I2C 接 D20（SDA）、D21（SCL）
 static Mpu6050 imu_sensor(IMU_I2C_ADDR);
 
-// 行走电机的编码器。没有接编码器时，把下面两个指针换成 0，里程计改用按指令速度推算。
+// 行走电机的编码器。ENC_INSTALLED 为 0 时不启用它们，里程计改用按指令速度推算。
 static WheelEncoder left_encoder(PIN_ENC_LF_A, PIN_ENC_LF_B, ENC_LF_INVERT != 0);
 static WheelEncoder right_encoder(PIN_ENC_RF_A, PIN_ENC_RF_B, ENC_RF_INVERT != 0);
+
+// 编码器没接线时传空指针，RobotSystem 会退回到 TimeOdometry
+static hal::Encoder* const kLeftEncoder = ENC_INSTALLED ? &left_encoder : 0;
+static hal::Encoder* const kRightEncoder = ENC_INSTALLED ? &right_encoder : 0;
 
 // 调试串口使用 D0、D1（USB 串口），不能另作他用
 static HardwareSerialPort debug_port(Serial);
@@ -41,15 +57,22 @@ static HardwareSerialPort debug_port(Serial);
  * @note 由 Arduino 框架调用一次。
  */
 void setup() {
+  // TB6612 上电先进入待机：复位后方向引脚是高阻，若模块 STBY 被上拉，
+  // 轮子可能在初始化完成前抖动。硬件上还建议在 STBY 与 GND 之间加 10 kΩ 下拉。
+  hal::pinConfig(PIN_MOTOR_STBY, hal::PinOutput);
+  hal::pinWrite(PIN_MOTOR_STBY, false);
+
   HalDevices devices = {left_motor, right_motor, kServos, range_sensor, range_sensor2, &imu_sensor,
-                        &left_encoder, &right_encoder, &debug_port};
+                        kLeftEncoder, kRightEncoder, &debug_port};
 
   // RobotSystem 的对象很大，必须静态分配
   static RobotSystem system(devices);
 
+#if ENC_INSTALLED
   // 编码器的引脚变化中断要在上电初始化之前打开，这样第一个计数就不会丢失
   left_encoder.begin();
   right_encoder.begin();
+#endif
 
   // 启动模式跳线：上电只读一次。低电平（跳线短地）= 运行模式，悬空（内部上拉）= 调试模式。
   hal::pinConfig(PIN_BOOT_MODE, hal::PinInputPullup);

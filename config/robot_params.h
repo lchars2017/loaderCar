@@ -35,7 +35,9 @@ struct Body {
 struct Wheels {
   static const int16_t kDiameterMm = 65;       ///< 轮子直径，待实测
   static const int16_t kTrackMm = 200;        ///< 左右轮中心距，待实测
-  static const int16_t kCountsPerRev = 1320;  ///< 编码器每圈计数（JGB37-520：11 线 × 30 减速比 × 4 倍频）
+  /// @brief 编码器每圈计数（MG310 霍尔编码器：11 线 × 减速比 × 4 倍频）。
+  ///        减速比按 1:30 估算为 1320，实测后同时修改配置表的 enc_cpr。
+  static const int16_t kCountsPerRev = 1320;
 };
 
 // ---------------------------------------------------------------------------

@@ -491,6 +491,31 @@ void SerialConsole::handleLine() {
       emit("usage: motor <l> <r> [ms] | motor left|right <power> [ms]");
     }
 
+  } else if (strcmp(tok[0], "wheel") == 0) {
+    // 单轮调试：只驱动一个轮子，其余轮子停止
+    if (count >= 3) {
+      lower(tok[1]);
+      int32_t wheel = -1;
+      if (!toInt(tok[1], wheel)) {
+        if (strcmp(tok[1], "lf") == 0) wheel = 0;
+        else if (strcmp(tok[1], "rf") == 0) wheel = 1;
+        else if (strcmp(tok[1], "lr") == 0) wheel = 2;
+        else if (strcmp(tok[1], "rr") == 0) wheel = 3;
+      }
+      if (wheel >= 0 && wheel <= 3 && toInt(tok[2], a)) {
+        int32_t timeout = 0;
+        if (count >= 4 && !toInt(tok[3], timeout)) {
+          emit("usage: wheel <0..3|lf|rf|lr|rr> <power> [ms]");
+        } else {
+          send(CmdType::SetWheelOutput, wheel, a, timeout);
+        }
+      } else {
+        emit("usage: wheel <0..3|lf|rf|lr|rr> <power> [ms]");
+      }
+    } else {
+      emit("usage: wheel <0..3|lf|rf|lr|rr> <power> [ms]");
+    }
+
   } else if (strcmp(tok[0], "move") == 0 && count >= 2) {
     lower(tok[1]);
     // 数值从第 3 个单词开始（第 2 个单词是子命令）
@@ -521,6 +546,20 @@ void SerialConsole::handleLine() {
     } else {
       emit("usage: move straight|turn|arc|openloop ...");
     }
+
+  } else if (strcmp(tok[0], "align") == 0) {
+    // 对平测试：先原地转到与墙面垂直，再前进一段距离，用于验证超声标定结果。
+    int32_t dist = 200;
+    int32_t speed = 100;
+    if (count >= 2 && (!toInt(tok[1], dist) || dist <= 0)) {
+      emit("usage: align [dist_mm] [speed_mm/s]");
+      return;
+    }
+    if (count >= 3 && (!toInt(tok[2], speed) || speed <= 0)) {
+      emit("usage: align [dist_mm] [speed_mm/s]");
+      return;
+    }
+    send(CmdType::AlignTest, dist, speed);
 
   } else if (strcmp(tok[0], "joint") == 0) {
     // 调节单个关节，其他关节保持当前角度
@@ -793,18 +832,23 @@ void SerialConsole::emitStateLine(uint8_t index) {
       appendText(out, n, " mission_ms=");
       appendInt(out, n, static_cast<int32_t>(st.mission_elapsed_ms));
       break;
-    default:
-      // 两路超声波的相对角、姿态，以及航向角的来源
+    case 5:
+      // 两路超声波的相对角
       appendText(out, n, "angle_deg10=");
       appendInt(out, n, st.angle_valid ? st.angle_deg10 : 0);
       appendText(out, n, " angle_valid=");
       appendInt(out, n, st.angle_valid ? 1 : 0);
-      appendText(out, n, " pitch_deg10=");
+      break;
+    case 6:
+      // 姿态（俯仰、横滚）与航向角的来源
+      appendText(out, n, "pitch_deg10=");
       appendInt(out, n, st.pitch_deg10);
       appendText(out, n, " roll_deg10=");
       appendInt(out, n, st.roll_deg10);
       appendText(out, n, " imu=");
       appendInt(out, n, st.imu_healthy ? (st.heading_from_imu ? 2 : 1) : 0);
+      break;
+    default:
       break;
   }
   finishLine(port_, out, n);
@@ -981,9 +1025,11 @@ void SerialConsole::emitHelpLine(uint8_t index) {
       "start stop halt reset state tasks help info",
       "calib   calibrate gyro (vehicle must be still)",
       "motor <l> <r> | motor left|right <p> [ms]",
+      "wheel <0..3|lf|rf|lr|rr> <p> [ms]  single wheel",
       "move straight <mm> <mm/s> | move turn <0.1deg> <deg/s>",
       "move arc <0.1deg> <radius_mm> <mm/s>",
       "move openloop <v_mm_s> <omega_mrad_s> [ms]",
+      "align [dist_mm] [speed_mm/s]  对平测试：先转正再前进",
       "joint <n> <0.1deg> | pose <n> | hold | seq scoop|dump",
       "pulse <joint> <us> [ms]   raw servo, 500..2500",
       "enc | range   raw encoder counts / ultrasonic",

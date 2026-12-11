@@ -5,7 +5,7 @@
  * 只有 main.cpp（装配整车的地方）使用这些类，上层只使用 hal.h 中的抽象接口。
  *
  * 硬件变化时只改动这里和配置表中的「硬件 IO」：
- *   * 电机驱动型号更换       → 替换 L298nMotor
+ *   * 电机驱动型号更换       → 替换 Tb6612Motor
  *   * 超声波接口变化         → 新写一个 hal::RangeSensor 的实现类
  *   * 引脚调整               → 修改 config/config_table.h
  */
@@ -17,28 +17,34 @@
 #include "hal/hal.h"
 
 /**
- * @brief L298N 的一个通道：ENA（或 ENB）输入 PWM 调速，IN1、IN2 控制方向。
+ * @brief TB6612 的一个通道：PWM 引脚调速，IN1、IN2 控制方向。
  * @details
  * 真值表：IN1 为高、IN2 为低时正转；IN1 为低、IN2 为高时反转；
- *         两者都为高时电机两端短接（制动）；EN 为低时自由滑行。
+ *         两者都为低时电机自由滑行；两者都为高时电机两端短接（制动）。
+ *         模块的 STBY 为低时所有通道待机，输出关断。
+ *
+ * 与 L298N 不同，TB6612 的 PWM 引脚直接接收调速信号，不需要拔跳线帽。
+ * 四个通道共用同一个 STBY 引脚；每个实例的 begin() 都会把它配置为高电平，
+ * 重复配置同一个引脚没有副作用。
  *
  * 驱动对外只区分「前进」和「后退」。电机正负极接线方向不同时，
  * 用 invert 抵消，上层不需要关心接线方向。
  */
-class L298nMotor : public hal::DcMotor {
+class Tb6612Motor : public hal::DcMotor {
  public:
   /**
-   * @brief 构造一个 L298N 电机通道。
-   * @param[in] pin_en 使能引脚（ENA/ENB），需要 PWM 输出。
-   * @param[in] pin_in1 方向引脚 IN1。
-   * @param[in] pin_in2 方向引脚 IN2。
+   * @brief 构造一个 TB6612 电机通道。
+   * @param[in] pin_pwm PWM 调速引脚。
+   * @param[in] pin_in1 方向引脚 IN1（AIN1 或 BIN1）。
+   * @param[in] pin_in2 方向引脚 IN2（AIN2 或 BIN2）。
+   * @param[in] pin_stby 模块待机引脚 STBY，多个通道共用。
    * @param[in] invert true 表示接线方向相反，输出取反。
    */
-  L298nMotor(uint8_t pin_en, uint8_t pin_in1, uint8_t pin_in2, bool invert)
-      : pin_en_(pin_en), pin_in1_(pin_in1), pin_in2_(pin_in2), invert_(invert) {}
+  Tb6612Motor(uint8_t pin_pwm, uint8_t pin_in1, uint8_t pin_in2, uint8_t pin_stby, bool invert)
+      : pin_pwm_(pin_pwm), pin_in1_(pin_in1), pin_in2_(pin_in2), pin_stby_(pin_stby), invert_(invert) {}
 
   /**
-   * @brief 配置引脚为输出，并把输出设为 0。
+   * @brief 配置引脚为输出，拉高 STBY，并把输出设为 0。
    */
   void begin() override;
 
@@ -54,10 +60,59 @@ class L298nMotor : public hal::DcMotor {
   void brake() override;
 
  private:
-  uint8_t pin_en_;
+  uint8_t pin_pwm_;
   uint8_t pin_in1_;
   uint8_t pin_in2_;
+  uint8_t pin_stby_;
   bool invert_;
+};
+
+/**
+ * @brief 一个轮组：把同一路输出送给同侧的前后两个 TB6612 通道。
+ * @details
+ * 上层只有「左」「右」两个输出（差速控制），硬件上却是四个 H 桥、每桥一个电机。
+ * 这个类负责把左右输出分发给同侧的两路，上层不需要知道有几个桥。
+ * 同侧两个电机接在各自的通道上而不是并联在一个通道上，是为了让每个 H 桥
+ * 只承担一个电机的电流。
+ *
+ * 两个通道的 INVERT 各自独立，某个轮子接线方向反了只改它自己那一项。
+ */
+class MotorPair : public hal::DcMotor {
+ public:
+  /**
+   * @brief 构造一个轮组。
+   * @param[in] front 前轮的通道。
+   * @param[in] rear 后轮的通道。
+   */
+  MotorPair(hal::DcMotor& front, hal::DcMotor& rear) : front_(front), rear_(rear) {}
+
+  /**
+   * @brief 初始化两个通道，输出为 0。
+   */
+  void begin() override;
+
+  /**
+   * @brief 把同一个输出送给两个通道。
+   * @param[in] per_mille 输出千分比，范围 -1000～1000。
+   */
+  void setPower(int16_t per_mille) override;
+
+  /**
+   * @brief 两个通道同时制动。
+   */
+  void brake() override;
+
+  /**
+   * @brief 单独驱动前轮或后轮。
+   * @param[in] index 0 为前轮，1 为后轮。
+   * @param[in] per_mille 输出千分比，范围 -1000～1000。
+   * @return 编号合法时返回 true。
+   */
+  bool setWheelPower(uint8_t index, int16_t per_mille) override;
+
+ private:
+  hal::DcMotor& front_;
+  hal::DcMotor& rear_;
 };
 
 /**

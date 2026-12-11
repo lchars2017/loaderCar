@@ -136,6 +136,29 @@ void DriveBase::setRawOutput(int16_t left_pm, int16_t right_pm) {
   right_.setPower(right_pm);
 }
 
+bool DriveBase::setWheelOutput(uint8_t wheel, int16_t per_mille) {
+  // 先停掉全部四个轮子，再单独驱动目标轮，保证只有这一个轮子转动
+  engaged_ = false;
+  v_um_s_ = 0;
+  w_urad_s_ = 0;
+  wheel_um_s_[0] = 0;
+  wheel_um_s_[1] = 0;
+  left_.setPower(0);
+  right_.setPower(0);
+  switch (wheel) {
+    case 0:  // 左前
+      return left_.setWheelPower(0, per_mille);
+    case 1:  // 右前
+      return right_.setWheelPower(0, per_mille);
+    case 2:  // 左后
+      return left_.setWheelPower(1, per_mille);
+    case 3:  // 右后
+      return right_.setWheelPower(1, per_mille);
+    default:
+      return false;
+  }
+}
+
 int16_t DriveBase::wheelMmS(bool right) const {
   return static_cast<int16_t>(wheel_um_s_[right ? 1 : 0] / 1000);
 }

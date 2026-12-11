@@ -177,7 +177,7 @@ class RobotApi : public CommandSink {
   void newMotion();
 
   /** @brief 调试输出的类型。 */
-  enum class DebugMode : uint8_t { None = 0, MotorOutput, OpenLoop };
+  enum class DebugMode : uint8_t { None = 0, MotorOutput, OpenLoop, AlignTest };
 
   /**
    * @brief 判断当前是否允许执行直接操作外设的调试写入。
@@ -221,6 +221,11 @@ class RobotApi : public CommandSink {
 
   DebugMode debug_mode_ = DebugMode::None; ///< 正在进行的调试输出
   uint32_t debug_until_ms_ = 0;            ///< 调试输出的截止时刻
+
+  int32_t align_dist_mm_ = 0;        ///< 对平测试：对平后前进的距离
+  uint16_t align_speed_mm_s_ = 0;    ///< 对平测试：前进速度
+  bool align_drive_started_ = false; ///< 对平测试：已对平、进入前进阶段
+  uint32_t align_deadline_ms_ = 0;   ///< 对平测试：对平阶段的截止时刻，超时未对准则中止不前进
 
   uint32_t now_ms_ = 0;
   MoveStatus move_reported_ = MoveStatus::Idle;

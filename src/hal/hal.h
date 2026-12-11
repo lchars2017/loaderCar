@@ -53,6 +53,20 @@ class DcMotor {
    * @brief 电机两端短接，立即停转。
    */
   virtual void brake() = 0;
+
+  /**
+   * @brief 单独驱动轮组中的某一轮。
+   * @param[in] index 轮组内编号：0 为前轮，1 为后轮。
+   * @param[in] per_mille 输出千分比，范围 -1000～1000。
+   * @return 支持单轮控制时返回 true；单个电机默认返回 false。
+   * @note 只有把多个电机组成一个轮组的实现（如 MotorPair）才需要重写；普通单电机
+   *       驱动保持默认实现，避免改动所有既有的电机驱动。
+   */
+  virtual bool setWheelPower(uint8_t index, int16_t per_mille) {
+    (void)index;
+    (void)per_mille;
+    return false;
+  }
 };
 
 /** @brief 一个舵机。 */

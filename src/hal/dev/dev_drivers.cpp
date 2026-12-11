@@ -1,6 +1,6 @@
 /**
  * @file src/hal/dev/dev_drivers.cpp
- * @brief 设备驱动的具体实现：L298N 电机、舵机、超声波、编码器和硬件串口。
+ * @brief 设备驱动的具体实现：TB6612 电机、舵机、超声波、编码器和硬件串口。
  * @details
  * 本文件包含 Arduino.h 并直接操作引脚和中断，只由 main.cpp 和硬件相关代码使用。
  */
@@ -26,39 +26,73 @@ uint8_t g_encoder_count = 0;
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// L298nMotor
+// Tb6612Motor
 // ---------------------------------------------------------------------------
-void L298nMotor::begin() {
-  pinMode(pin_en_, OUTPUT);
+void Tb6612Motor::begin() {
+  pinMode(pin_pwm_, OUTPUT);
   pinMode(pin_in1_, OUTPUT);
   pinMode(pin_in2_, OUTPUT);
+  // 四个通道共用 STBY，重复配置同一个引脚不会互相干扰
+  pinMode(pin_stby_, OUTPUT);
+  digitalWrite(pin_stby_, HIGH);  // 退出待机
   setPower(0);
 }
 
-void L298nMotor::setPower(int16_t per_mille) {
+void Tb6612Motor::setPower(int16_t per_mille) {
   if (per_mille > 1000) per_mille = 1000;
   if (per_mille < -1000) per_mille = -1000;
   if (invert_) per_mille = static_cast<int16_t>(-per_mille);
 
   if (per_mille == 0) {
-    // EN 为低：电机自由滑行
+    // IN1、IN2 都为低且 PWM 为 0：输出关断，电机自由滑行
     digitalWrite(pin_in1_, LOW);
     digitalWrite(pin_in2_, LOW);
-    analogWrite(pin_en_, 0);
+    analogWrite(pin_pwm_, 0);
     return;
   }
   digitalWrite(pin_in1_, per_mille > 0 ? HIGH : LOW);
   digitalWrite(pin_in2_, per_mille < 0 ? HIGH : LOW);
   // 千分比换算成 0～255 的占空比
   uint16_t duty = static_cast<uint16_t>(per_mille > 0 ? per_mille : -per_mille);
-  analogWrite(pin_en_, static_cast<uint8_t>((duty * 255 + 500) / 1000));
+  analogWrite(pin_pwm_, static_cast<uint8_t>((duty * 255 + 500) / 1000));
 }
 
-void L298nMotor::brake() {
-  // IN1、IN2 都为高：电机两端短接，立即停转
+void Tb6612Motor::brake() {
+  // IN1、IN2 都为高：电机两端短接，立即停转。TB6612 的短路制动与 PWM 电平无关，
+  // 这里仍把占空比拉满，避免不同模块对真值表的实现有差异。
   digitalWrite(pin_in1_, HIGH);
   digitalWrite(pin_in2_, HIGH);
-  analogWrite(pin_en_, 255);
+  analogWrite(pin_pwm_, 255);
+}
+
+// ---------------------------------------------------------------------------
+// MotorPair：同侧前后两个通道共用一路输出
+// ---------------------------------------------------------------------------
+void MotorPair::begin() {
+  front_.begin();
+  rear_.begin();
+}
+
+void MotorPair::setPower(int16_t per_mille) {
+  front_.setPower(per_mille);
+  rear_.setPower(per_mille);
+}
+
+void MotorPair::brake() {
+  front_.brake();
+  rear_.brake();
+}
+
+bool MotorPair::setWheelPower(uint8_t index, int16_t per_mille) {
+  if (index == 0) {
+    front_.setPower(per_mille);
+    return true;
+  }
+  if (index == 1) {
+    rear_.setPower(per_mille);
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,9 +290,10 @@ void Mpu6050::begin() {
 #endif
 
   ready_ = false;
-  // 传感器不在位时不应答，读取结果是负值或者不是 0x68
+  // 传感器不在位时不应答（读回负值）；MPU-6050 的 WHO_AM_I 是 0x68，MPU-6500 是 0x70，
+  // 两者六轴、寄存器兼容，按同样方式读取。
   int identity = readRegister(kRegWhoAmI);
-  if (identity != 0x68) return;
+  if (identity != 0x68 && identity != 0x70) return;
 
   writeRegister(kRegPowerManagement, 0x01);  // 唤醒，选择 x 轴陀螺仪作为时钟源
   writeRegister(kRegSampleRateDiv, 0x07);    // 采样率 1 kHz / (1 + 7) = 125 Hz

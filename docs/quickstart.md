@@ -34,7 +34,7 @@ loaderCar/
 │  ├─ main.cpp                 唯一装配具体硬件的地方
 │  ├─ hal/
 │  │  ├─ hal.h                 上层可用的全部硬件抽象接口
-│  │  ├─ dev/                  L298N、舵机、HC-SR04、编码器、串口驱动
+│  │  ├─ dev/                  TB6612、舵机、HC-SR04、编码器、串口驱动
 │  │  └─ mcu/                  millis/micros、GPIO、看门狗、EEPROM、Flash
 │  ├─ control/
 │  │  ├─ mobility/             底盘、移动指令、里程计
@@ -110,7 +110,7 @@ main():
 
 [src/main.cpp](../src/main.cpp) 做四件事：
 
-1. **全局设备对象**：`L298nMotor` × 2、`ServoPwm` × 4、`HcSr04Range` × 2（左前、右前）、`Mpu6050`、`WheelEncoder` × 2、`HardwareSerialPort`。它们在 `main()` 之前完成构造（或被编译器折叠成 `.data` 的静态初值），构造函数只保存引脚号，不操作硬件。
+1. **全局设备对象**：`Tb6612Motor` × 4（每路一个电机）、`MotorPair` × 2（左右各一组）、`ServoPwm` × 4、`HcSr04Range` × 2（左前、右前）、`Mpu6050`、`WheelEncoder` × 2、`HardwareSerialPort`。它们在 `main()` 之前完成构造（或被编译器折叠成 `.data` 的静态初值），构造函数只保存引脚号，不操作硬件。
 2. 用这些对象拼出 `HalDevices` 聚合体。
 3. `static RobotSystem system(devices);`：`RobotSystem` 对象很大，放在函数内静态区，第一次进入 `setup()` 时构造。
 4. 先打开编码器中断，再读取启动模式跳线，最后初始化整车：
@@ -476,7 +476,7 @@ __bss_end           0x800EC8
 
 ### 6.4 对本工程对象初始化的含义
 
-- [src/main.cpp](../src/main.cpp) 里的 `left_motor`、`right_motor`、4 个 `servo_*`、`range_sensor`、两个 `WheelEncoder`、`debug_port` 都是全局对象。它们的构造函数在 `main()` 之前由 `.ctors` 调用（或被折叠成静态初值），但**只保存引脚号/引用，不操作硬件**。
+- [src/main.cpp](../src/main.cpp) 里的 `motor_lf`/`motor_rf`/`motor_lr`/`motor_rr`、`left_motor`/`right_motor`（两个 `MotorPair`）、4 个 `servo_*`、`range_sensor`、两个 `WheelEncoder`、`debug_port` 都是全局对象。它们的构造函数在 `main()` 之前由 `.ctors` 调用（或被折叠成静态初值），但**只保存引脚号/引用，不操作硬件**。
 - `static RobotSystem system(devices);` 是函数内静态对象，在第一次执行 `setup()` 时构造，不在 `.ctors` 里。
 - 真正的硬件初始化（`pinMode`、`analogWrite`、`Servo::attach`、`Serial.begin`、PCINT 中断、看门狗）全部是显式代码，发生在 `setup()` 和 `RobotSystem::init()` 中，而不是链接脚本或全局构造函数里。
 - 不同编译单元之间的全局构造顺序在 C++ 中没有保证；本工程没有依赖这种顺序，`HardwareSerialPort` 只保存 `Serial` 的引用，`Serial.begin()` 在之后才调用。
@@ -490,6 +490,7 @@ __bss_end           0x800EC8
 5. **启动模式跳线**：`PIN_BOOT_MODE = 4`（D4），上电读一次。悬空（内部上拉）= 调试模式，等串口命令；用跳线帽短接到 GND = 运行模式，自检完成后自动开始比赛流程，串口只能安全停车和复位。运行模式只在「上电复位」时自动启动，看门狗/欠压复位后回到待命。
 6. **上电自检需要两路超声波和 IMU 同时正常**：`SELF_CHECK` 要等到两路超声波各来一个新的有效样本、并且 `imu_healthy` 为真才进入 `STANDBY`，否则超时进 `FAULT`。台面上调试时注意传感器的朝向和距离。
 7. **工作臂没有角度反馈**：舵机不带位置回读，「到位」的判据是插补时间结束，实际角度取决于舵机负载和脉宽标定。限位和预设姿态是纯开环的，卡住或堵转不会被检测到，标定时要留余量。
+8. **TB6612 模块**：`Vin+` 接 7.4V（允许 5.5～15 V），J4 的 `STBY` 接 D34 并由固件在 `begin()` 中拉高；模块自带稳压，不需要另接逻辑电源。电机插 6P 插座前要按板上丝印核对线序（A、D 与 B、C 镜像），详见 [hardware.md](hardware.md) 第 3 节。
 
 ## 8. 建议阅读顺序
 
