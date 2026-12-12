@@ -497,10 +497,10 @@ void SerialConsole::handleLine() {
       lower(tok[1]);
       int32_t wheel = -1;
       if (!toInt(tok[1], wheel)) {
-        if (strcmp(tok[1], "lf") == 0) wheel = 0;
+        if (strcmp(tok[1], "lf") == 0) wheel = 2;
         else if (strcmp(tok[1], "rf") == 0) wheel = 1;
-        else if (strcmp(tok[1], "lr") == 0) wheel = 2;
-        else if (strcmp(tok[1], "rr") == 0) wheel = 3;
+        else if (strcmp(tok[1], "lr") == 0) wheel = 3;
+        else if (strcmp(tok[1], "rr") == 0) wheel = 0;
       }
       if (wheel >= 0 && wheel <= 3 && toInt(tok[2], a)) {
         int32_t timeout = 0;
@@ -1025,7 +1025,7 @@ void SerialConsole::emitHelpLine(uint8_t index) {
       "start stop halt reset state tasks help info",
       "calib   calibrate gyro (vehicle must be still)",
       "motor <l> <r> | motor left|right <p> [ms]",
-      "wheel <0..3|lf|rf|lr|rr> <p> [ms]  single wheel",
+      "wheel <0..3|lf|rf|lr|rr> <p> [ms]  0=rr 1=rf 2=lf 3=lr",
       "move straight <mm> <mm/s> | move turn <0.1deg> <deg/s>",
       "move arc <0.1deg> <radius_mm> <mm/s>",
       "move openloop <v_mm_s> <omega_mrad_s> [ms]",

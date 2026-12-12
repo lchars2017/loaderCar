@@ -12,7 +12,8 @@
 #include "osa/osa.h"
 
 // ---- 设备 ----
-// 底盘：一块 TB6612 四路驱动模块，四路分别带左前、右前、左后、右后轮。
+// 底盘：一块 TB6612 四路驱动模块。实测接线：Motor A=右后、B=右前、C=左前、D=左后；
+// 下面的对象按实际轮位命名，左侧轮组 = Motor C + D，右侧轮组 = Motor B + A。
 // 每路 PWM 调速、两根方向线；四个通道共用同一个 STBY 使能引脚。
 static Tb6612Motor motor_lf(PIN_MOTOR_LF_PWM, PIN_MOTOR_LF_IN1, PIN_MOTOR_LF_IN2,
                             PIN_MOTOR_STBY, MOTOR_LF_INVERT != 0);
@@ -23,7 +24,8 @@ static Tb6612Motor motor_lr(PIN_MOTOR_LR_PWM, PIN_MOTOR_LR_IN1, PIN_MOTOR_LR_IN2
 static Tb6612Motor motor_rr(PIN_MOTOR_RR_PWM, PIN_MOTOR_RR_IN1, PIN_MOTOR_RR_IN2,
                             PIN_MOTOR_STBY, MOTOR_RR_INVERT != 0);
 
-// 底盘按左右差速控制：左侧输出同时给左前和左后，右侧输出同时给右前和右后
+// 底盘按左右差速控制：左侧输出给左前（Motor C）和左后（Motor D），
+// 右侧输出给右前（Motor B）和右后（Motor A）。
 static MotorPair left_motor(motor_lf, motor_lr);
 static MotorPair right_motor(motor_rf, motor_rr);
 

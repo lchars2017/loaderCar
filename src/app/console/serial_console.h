@@ -9,7 +9,7 @@
  *   info                                固件版本、运行时间、空闲 RAM、复位原因
  *   tasks                               各个周期任务的执行时间
  *   motor <左> <右> [ms]                手动电机输出（千分比），超时自动停车
- *   wheel <轮子> <千分比> [ms]          单轮调试（lf/rf/lr/rr 或 0..3）
+ *   wheel <轮子> <千分比> [ms]          单轮调试（0 右后、1 右前、2 左前、3 左后；也可用 lf/rf/lr/rr）
  *   move straight <距离mm> <速度mm/s>
  *   move turn <角度0.1°> <角速度°/s>
  *   move arc <角度0.1°> <半径mm> <速度mm/s>

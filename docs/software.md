@@ -467,8 +467,8 @@ bool nvramSave(const void* data, uint16_t len);
 | 定时器 | 用途 | 说明 |
 |---|---|---|
 | Timer0 | Arduino 核心的 `millis()`、`micros()`，引脚 D4、D13 的 PWM | 不能改动，否则时间函数失效 |
-| Timer3 | D5 的 PWM（左前轮调速） | `analogWrite()` 默认输出约 490 Hz 的 PWM，TB6612 可以使用。需要改变频率时在电机驱动里修改预分频 |
-| Timer4 | D6、D7、D8 的 PWM（右前、左后、右后轮调速） | 同上 |
+| Timer3 | D5 的 PWM（右后轮调速，Motor A） | `analogWrite()` 默认输出约 490 Hz 的 PWM，TB6612 可以使用。需要改变频率时在电机驱动里修改预分频 |
+| Timer4 | D6、D7、D8 的 PWM（右前 Motor B、左前 Motor C、左后 Motor D） | 同上 |
 | Timer5 | Servo 库，Mega 上前 12 个舵机 | D44、D45、D46 因此没有 PWM 功能，不能接电机 PWM 端 |
 
 #### 电机驱动
@@ -889,18 +889,18 @@ INIT → SELF_CHECK → STANDBY → GO_TO_B → ALIGN_B → SCOOP → GO_TO_C �
 
 // 硬件 IO 是编译期常量，不放进上面的清单
 // 行走电机：一块 TB6612 四路模块，四路各带一个电机，左右差速由 MotorPair 分发
-constexpr uint8_t PIN_MOTOR_LF_PWM = 5;    // 通道 1：左前轮，Timer3 PWM
-constexpr uint8_t PIN_MOTOR_LF_IN1 = 26;
-constexpr uint8_t PIN_MOTOR_LF_IN2 = 27;
-constexpr uint8_t PIN_MOTOR_RF_PWM = 6;    // 通道 2：右前轮，Timer4 PWM
-constexpr uint8_t PIN_MOTOR_RF_IN1 = 28;
-constexpr uint8_t PIN_MOTOR_RF_IN2 = 29;
-constexpr uint8_t PIN_MOTOR_LR_PWM = 7;    // 通道 3：左后轮，Timer4 PWM
-constexpr uint8_t PIN_MOTOR_LR_IN1 = 30;
-constexpr uint8_t PIN_MOTOR_LR_IN2 = 31;
-constexpr uint8_t PIN_MOTOR_RR_PWM = 8;    // 通道 4：右后轮，Timer4 PWM
-constexpr uint8_t PIN_MOTOR_RR_IN1 = 32;
-constexpr uint8_t PIN_MOTOR_RR_IN2 = 33;
+constexpr uint8_t PIN_MOTOR_LF_PWM = 7;    // Motor C：左前轮，Timer4 PWM
+constexpr uint8_t PIN_MOTOR_LF_IN1 = 30;   // CIN1
+constexpr uint8_t PIN_MOTOR_LF_IN2 = 31;   // CIN2
+constexpr uint8_t PIN_MOTOR_RF_PWM = 6;    // Motor B：右前轮，Timer4 PWM
+constexpr uint8_t PIN_MOTOR_RF_IN1 = 28;   // BIN1
+constexpr uint8_t PIN_MOTOR_RF_IN2 = 29;   // BIN2
+constexpr uint8_t PIN_MOTOR_LR_PWM = 8;    // Motor D：左后轮，Timer4 PWM
+constexpr uint8_t PIN_MOTOR_LR_IN1 = 32;   // DIN1
+constexpr uint8_t PIN_MOTOR_LR_IN2 = 33;   // DIN2
+constexpr uint8_t PIN_MOTOR_RR_PWM = 5;    // Motor A：右后轮，Timer3 PWM
+constexpr uint8_t PIN_MOTOR_RR_IN1 = 26;   // AIN1
+constexpr uint8_t PIN_MOTOR_RR_IN2 = 27;   // AIN2
 constexpr uint8_t PIN_MOTOR_STBY  = 34;    // 两片 TB6612 的 STBY 并接
 constexpr uint8_t PIN_SERVO_BOOM   = 22;
 constexpr uint8_t PIN_SERVO_ARM    = 23;
@@ -933,7 +933,7 @@ constexpr uint32_t DEBUG_BAUD       = 115200;
 
 | 配置项 | 含义 | 当前值 |
 |---|---|---|
-| 左前、右前、左后、右后电机的 PWM、IN1、IN2 引脚 | 四个轮子的调速和方向 | 左前 D5/D26/D27，右前 D6/D28/D29，左后 D7/D30/D31，右后 D8/D32/D33 |
+| 左前、右前、左后、右后电机的 PWM、IN1、IN2 引脚 | 四个轮子的调速和方向 | 右后 D5/D26/D27，右前 D6/D28/D29，左前 D7/D30/D31，左后 D8/D32/D33 |
 | TB6612 的 STBY 引脚 | 整块驱动模块的使能 | D34 |
 | 四个电机的反向配置 | 抵消电机正负极接线的差异 | 上车验证后确定 |
 | 大臂、小臂、铲斗上下、铲斗旋转的信号引脚 | 4 个舵机的信号线 | D22、D23、D24、D25 |

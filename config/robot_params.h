@@ -45,8 +45,8 @@ struct Wheels {
 // ---------------------------------------------------------------------------
 /** @brief 工作臂各段的长度，从回转中心开始依次测量。 */
 struct Arm {
-  static const int16_t kBoomLengthMm = 150;  ///< 大臂长度（大臂转轴到小臂转轴），待实测
-  static const int16_t kForearmLengthMm = 120;  ///< 小臂长度（小臂转轴到铲斗转轴），待实测
+  static const int16_t kBoomLengthMm = 300;  ///< 大臂长度（大臂转轴到小臂转轴），实测
+  static const int16_t kForearmLengthMm = 220;  ///< 小臂长度（小臂转轴到铲斗转轴），实测
   static const int16_t kBucketLengthMm = 100;   ///< 铲斗长度，待实测
   static const int16_t kBucketWidthMm = 120;    ///< 铲斗宽度，待实测
   static const int16_t kBucketDepthMm = 60;     ///< 铲斗深度，待实测

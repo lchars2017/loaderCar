@@ -109,7 +109,7 @@ class DriveBase {
 
   /**
    * @brief 手动调试：单独驱动一个轮子，其余轮子停止。
-   * @param[in] wheel 轮子编号：0 左前、1 右前、2 左后、3 右后。
+   * @param[in] wheel 轮子编号：0 右后、1 右前、2 左前、3 左后。
    * @param[in] per_mille 该轮的输出，单位千分比，范围 -1000～1000。
    * @return 编号合法且底层支持单轮控制时返回 true。
    * @note 之后 update() 不再改写电机，直到下一次 setTarget()。

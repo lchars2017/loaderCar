@@ -129,8 +129,11 @@
 //
 // 行走电机：一块 TB6612 四路驱动模块（板上两片 TB6612FNG），每路只带 1 个电机
 // ---------------------------------------------------------------------------
-// 通道 1～4 分别对应左前、右前、左后、右后轮。每路 3 根控制线：PWM 调速，
-// IN1、IN2 控制方向；STBY 是整块模块的使能，高电平工作、低电平待机。
+// 实物接线（2026-12-12 用 wheel 命令逐路实测，以实际轮位为准）：
+//   Motor A（J4）= 右后轮，Motor B（J4）= 右前轮，
+//   Motor C（J6）= 左前轮，Motor D（J6）= 左后轮。
+// 下面的 PIN_MOTOR_xx 按实际轮位命名。每路 3 根控制线：PWM 调速，IN1、IN2 控制方向；
+// STBY 是整块模块的使能，高电平工作、低电平待机。
 //
 // PWM 端占 D5（Timer3）和 D6～D8（Timer4），避开 Timer0（millis）和 Timer5（Servo 库），
 // 也不碰 Servo 库占用的 D44～D46。方向端用 D26～D33：这组引脚没有中断功能，
@@ -139,10 +142,10 @@
 // INVERT 为 1 表示该轮接线方向与「前进」相反，输出取反。四个轮子各自独立配置，
 // 上车后发现某个轮子转反了，只改它自己这一项，不用拆线。
 
-// Motor A（J4）：左前轮
-#define PIN_MOTOR_LF_PWM 5   // Timer3 PWM（OC3A）
-#define PIN_MOTOR_LF_IN1 26  // AIN1
-#define PIN_MOTOR_LF_IN2 27  // AIN2
+// Motor C（J6）：左前轮
+#define PIN_MOTOR_LF_PWM 7   // Timer4 PWM（OC4B）
+#define PIN_MOTOR_LF_IN1 30  // CIN1
+#define PIN_MOTOR_LF_IN2 31  // CIN2
 #define MOTOR_LF_INVERT 0
 
 // Motor B（J4）：右前轮
@@ -151,17 +154,17 @@
 #define PIN_MOTOR_RF_IN2 29  // BIN2
 #define MOTOR_RF_INVERT 0
 
-// Motor C（J6）：左后轮
-#define PIN_MOTOR_LR_PWM 7   // Timer4 PWM（OC4B）
-#define PIN_MOTOR_LR_IN1 30  // CIN1
-#define PIN_MOTOR_LR_IN2 31  // CIN2
-#define MOTOR_LR_INVERT 0
+// Motor D（J6）：左后轮。实测正向输出时轮子反转，故取反。
+#define PIN_MOTOR_LR_PWM 8   // Timer4 PWM（OC4C）
+#define PIN_MOTOR_LR_IN1 32  // DIN1
+#define PIN_MOTOR_LR_IN2 33  // DIN2
+#define MOTOR_LR_INVERT 1
 
-// Motor D（J6）：右后轮
-#define PIN_MOTOR_RR_PWM 8   // Timer4 PWM（OC4C）
-#define PIN_MOTOR_RR_IN1 32  // DIN1
-#define PIN_MOTOR_RR_IN2 33  // DIN2
-#define MOTOR_RR_INVERT 0
+// Motor A（J4）：右后轮。实测正向输出时轮子反转，故取反。
+#define PIN_MOTOR_RR_PWM 5   // Timer3 PWM（OC3A）
+#define PIN_MOTOR_RR_IN1 26  // AIN1
+#define PIN_MOTOR_RR_IN2 27  // AIN2
+#define MOTOR_RR_INVERT 1
 
 // 整块模块的 STBY 使能（板内已把两片 TB6612 的 STBY 并在一起，从 J4 引出）。
 // TB6612 没有 L298N 的 ENA/ENB 跳线帽：PWM 引脚直接接主控，任何占空比都能调速；
@@ -192,6 +195,7 @@
 //     * 外部中断：D2、D3、D18、D19（D20、D21 已用于 MPU6050）
 //   D26～D37 和 A0～A7 都没有中断功能，编码器和超声波的 Echo 不能接在它们上面。
 // 下面按 A10～A13（引脚变化中断，A 相、B 相都接）填写；A8、A9 留给两路超声波的 Echo。
+// 实物接线：左前轮是 Motor C，它的 E3A/E3B 接 A10/A11；右前轮是 Motor B，E2A/E2B 接 A12/A13。
 // 另一种接法是只接 A 相到 D2、D3、D18、D19（外部中断），B 相可以接任意数字引脚。
 #define PIN_ENC_LF_A A10
 #define PIN_ENC_LF_B A11

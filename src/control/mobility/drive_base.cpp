@@ -146,14 +146,14 @@ bool DriveBase::setWheelOutput(uint8_t wheel, int16_t per_mille) {
   left_.setPower(0);
   right_.setPower(0);
   switch (wheel) {
-    case 0:  // 左前
-      return left_.setWheelPower(0, per_mille);
+    case 0:  // 右后
+      return right_.setWheelPower(1, per_mille);
     case 1:  // 右前
       return right_.setWheelPower(0, per_mille);
-    case 2:  // 左后
+    case 2:  // 左前
+      return left_.setWheelPower(0, per_mille);
+    case 3:  // 左后
       return left_.setWheelPower(1, per_mille);
-    case 3:  // 右后
-      return right_.setWheelPower(1, per_mille);
     default:
       return false;
   }

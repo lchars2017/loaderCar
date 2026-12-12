@@ -70,7 +70,7 @@ enum class CmdType : uint8_t {
   SetParam,         ///< arg[0] 配置项编号，arg[1] 数值
   SaveParams,       ///< 保存配置
   SetMotorOutput,   ///< 手动调试：arg[0]、arg[1] 左右电机的输出（千分比），arg[2] 超时 ms（0 表示默认）
-  SetWheelOutput,   ///< 手动调试：arg[0] 轮子编号 0..3（0 左前、1 右前、2 左后、3 右后），arg[1] 输出（千分比），arg[2] 超时 ms（0 表示默认）
+  SetWheelOutput,   ///< 手动调试：arg[0] 轮子编号 0..3（0 右后、1 右前、2 左前、3 左后），arg[1] 输出（千分比），arg[2] 超时 ms（0 表示默认）
   CalibrateImu,     ///< 重新校准陀螺仪零偏：小车必须静止
   SetServoPulse,    ///< 调试：arg[0] 关节 0..3，arg[1] 脉宽 µs，arg[2] 超时 ms（0 表示默认）
   ResetParams,      ///< 全部参数恢复默认值：只改 RAM，不写 EEPROM

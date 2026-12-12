@@ -8,6 +8,19 @@ build/
 *.csv
 *.png
 
+# WHEELTEC 厂家资料：只保留手册、原理图 PDF 和说明文本
+# 视频、STM32 例程、3D 模型体积太大，不放进仓库
+docs/硬件资料/TB6612/**/*.mp4
+docs/硬件资料/TB6612/**/*.avi
+docs/硬件资料/TB6612/**/*.stp
+docs/硬件资料/TB6612/**/*.zip
+docs/硬件资料/TB6612/**/*.ino
+docs/硬件资料/TB6612/**/*.c
+docs/硬件资料/TB6612/**/*.cpp
+docs/硬件资料/TB6612/**/*.h
+docs/硬件资料/TB6612/**/*.json
+docs/硬件资料/TB6612/**/*.cPreview
+
 # 固件发布包中的二进制，只提交源码和烧录说明
 output/*.hex
 
